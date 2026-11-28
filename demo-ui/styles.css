@@ -1682,6 +1682,13 @@ body {
   box-shadow: 0 0 12px var(--accent-saffron);
 }
 
+.send-turn-btn.recording-active {
+  background: var(--accent-saffron) !important;
+  color: #000000 !important;
+  box-shadow: 0 0 15px rgba(245, 158, 11, 0.8) !important;
+  animation: pulseBeacon 1.2s infinite;
+}
+
 .emerald-btn {
   background: var(--accent-emerald);
   color: #000000;

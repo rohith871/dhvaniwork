@@ -110,9 +110,20 @@ const state = {
 };
 
 let callTimerInterval = null;
+let ttsPlaybackTimeout = null;
+
+// Real Voice MediaRecorder & Audio Processing Engine (Groq Whisper ASR)
+let micStream = null;
+let activeRecorder = null;
+let recordedChunks = [];
+let audioContext = null;
+let analyser = null;
+let silenceTimeout = null;
+let hasSpoken = false;
+let vadInterval = null;
+let isProcessingVoice = false;
 let workerRec = null;
 let ownerRec = null;
-let ttsPlaybackTimeout = null;
 
 // Web Audio API Synthesizer
 class AudioSynth {
@@ -1240,8 +1251,14 @@ function initEventListeners() {
       e.preventDefault();
       const input = document.getElementById('worker-text-input');
       const text = input ? input.value.trim() : '';
-      stopListening('worker', true);
-      if (text) {
+
+      if (state.worker.isListening) {
+        // Manual "Done Speaking" action while listening/recording
+        stopListening('worker', false);
+        if (text && (!activeRecorder || activeRecorder.state === 'inactive')) {
+          submitTurn('worker', text);
+        }
+      } else if (text) {
         submitTurn('worker', text);
       }
     });
@@ -1254,14 +1271,20 @@ function initEventListeners() {
       e.preventDefault();
       const input = document.getElementById('owner-text-input');
       const text = input ? input.value.trim() : '';
-      stopListening('owner', true);
-      if (text) {
+
+      if (state.owner.isListening) {
+        // Manual "Done Speaking" action while listening/recording
+        stopListening('owner', false);
+        if (text && (!activeRecorder || activeRecorder.state === 'inactive')) {
+          submitTurn('owner', text);
+        }
+      } else if (text) {
         submitTurn('owner', text);
       }
     });
   }
 
-  // Speech Recognition (Mic)
+  // Speech Recognition & Real Audio Capture
   setupSpeechRecognition('worker');
   setupSpeechRecognition('owner');
 
@@ -1297,117 +1320,147 @@ function initEventListeners() {
   initPitchPresets();
 }
 
-function setupSpeechRecognition(role) {
-  const micBtn = document.getElementById(`${role}-mic-btn`);
-  if (!micBtn) return;
+// ==========================================================================
+// Real Microphone Capture & Groq Whisper ASR Integration
+// ==========================================================================
 
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRec) {
-    micBtn.title = 'Speech Recognition unsupported in this browser. Use text or quick chips.';
-    return;
-  }
-
-  try {
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = true;
-
-    rec.onstart = () => {
-      state[role].isListening = true;
-      micBtn.classList.add('recording');
-      micBtn.title = 'Listening... Click to finish speaking';
-      const sendBtn = document.getElementById(`${role}-send-btn`);
-      if (sendBtn) sendBtn.textContent = 'Done Speaking';
-      const wave = role === 'worker' ? workerWave : ownerWave;
-      if (wave) wave.setActive(true);
-      const waveState = document.getElementById(`${role}-wave-state`);
-      if (waveState) waveState.textContent = 'Listening (Speak now)...';
-    };
-
-    rec.onresult = (event) => {
-      let interim = '';
-      let final = '';
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          final += event.results[i][0].transcript;
-        } else {
-          interim += event.results[i][0].transcript;
-        }
-      }
-
-      const input = document.getElementById(`${role}-text-input`);
-      const transcript = (final || interim).trim();
-      if (input && transcript) {
-        input.value = transcript;
-      }
-
-      // If final transcript reached, finish turn cleanly
-      if (final.trim()) {
-        stopListening(role, false);
-        submitTurn(role, final.trim());
-      }
-    };
-
-    rec.onend = () => {
-      state[role].isListening = false;
-      micBtn.classList.remove('recording');
-      micBtn.title = 'Speak to Agent';
-      const sendBtn = document.getElementById(`${role}-send-btn`);
-      if (sendBtn) sendBtn.textContent = 'Say';
-      const wave = role === 'worker' ? workerWave : ownerWave;
-      if (wave && !state[role].isSpeaking) wave.setActive(false);
-    };
-
-    rec.onerror = (e) => {
-      if (e.error !== 'no-speech' && e.error !== 'aborted') {
-        console.warn(`Speech recognition on ${role}:`, e.error);
-      }
-      stopListening(role, true);
-    };
-
-    if (role === 'worker') workerRec = rec;
-    else ownerRec = rec;
-
-    micBtn.addEventListener('click', () => {
-      if (state[role].isListening) {
-        // If already listening, clicking stops and submits current text if any
-        const input = document.getElementById(`${role}-text-input`);
-        const val = input ? input.value.trim() : '';
-        stopListening(role, false);
-        if (val) {
-          submitTurn(role, val);
-        }
-      } else {
-        // If agent was speaking, interrupt cleanly
-        if (state[role].isSpeaking && state.worker.currentAudio) {
-          state.worker.currentAudio.pause();
-          state.worker.currentAudio = null;
-          state.worker.isSpeaking = false;
-        }
-        startListening(role);
-      }
-    });
-
-  } catch (err) {
-    console.warn(`Speech recognition setup failed for ${role}:`, err);
-  }
-}
-
-function startListening(role) {
+async function startListening(role) {
   const roleState = state[role];
-  if (roleState.isSpeaking) return; // Mute while agent speaks
+  if (roleState.isSpeaking || isProcessingVoice) return;
   if (roleState.isListening) return;
 
-  const rec = role === 'worker' ? workerRec : ownerRec;
-  if (!rec) return;
+  const micBtn = document.getElementById(`${role}-mic-btn`);
+  const sendBtn = document.getElementById(`${role}-send-btn`);
+  const wave = role === 'worker' ? workerWave : ownerWave;
+  const waveState = document.getElementById(`${role}-wave-state`);
 
+  roleState.isListening = true;
+  hasSpoken = false;
+
+  if (micBtn) {
+    micBtn.classList.add('recording');
+    micBtn.title = 'Listening... Click to finish speaking';
+  }
+  if (sendBtn) {
+    sendBtn.textContent = 'Done Speaking';
+    sendBtn.classList.add('recording-active');
+  }
+  if (wave) wave.setActive(true);
+  if (waveState) waveState.textContent = 'Listening (Speak now)...';
+
+  // 1. Try real getUserMedia + MediaRecorder with silence detection
   try {
-    const langMap = { 'hi': 'hi-IN', 'te': 'te-IN', 'ml': 'ml-IN', 'en': 'en-IN' };
-    rec.lang = langMap[roleState.lang] || 'en-IN';
-    rec.start();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('getUserMedia not available');
+    }
+
+    if (!micStream || !micStream.active) {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+    }
+
+    // Set up AudioContext Analyser for real-time volume detection (VAD)
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      if (!audioContext || audioContext.state === 'closed') {
+        audioContext = new AudioCtx();
+      }
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      analyser = audioContext.createAnalyser();
+      analyser.fftSize = 512;
+      const source = audioContext.createMediaStreamSource(micStream);
+      source.connect(analyser);
+
+      clearInterval(vadInterval);
+      const dataArray = new Float32Array(analyser.fftSize);
+
+      vadInterval = setInterval(() => {
+        if (!state[role].isListening) {
+          clearInterval(vadInterval);
+          return;
+        }
+
+        analyser.getFloatTimeDomainData(dataArray);
+        let sumSquares = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          sumSquares += dataArray[i] * dataArray[i];
+        }
+        const rms = Math.sqrt(sumSquares / dataArray.length);
+
+        if (rms > 0.02) {
+          hasSpoken = true;
+          if (silenceTimeout) {
+            clearTimeout(silenceTimeout);
+            silenceTimeout = null;
+          }
+          if (waveState) waveState.textContent = 'Voice detected... (Listening)';
+        } else if (hasSpoken && rms < 0.015) {
+          // Automatic silence detection: ~1.2s silence after speech stops recording automatically
+          if (!silenceTimeout) {
+            silenceTimeout = setTimeout(() => {
+              if (state[role].isListening) {
+                console.info('VAD silence detected (~1.2s). Finalizing voice turn...');
+                stopListening(role, false);
+              }
+            }, 1200);
+          }
+        }
+      }, 100);
+    }
+
+    // Determine supported MediaRecorder mimeType
+    let mimeType = 'audio/webm;codecs=opus';
+    if (typeof MediaRecorder !== 'undefined') {
+      if (!MediaRecorder.isTypeSupported(mimeType)) {
+        mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      }
+    }
+
+    recordedChunks = [];
+    activeRecorder = mimeType ? new MediaRecorder(micStream, { mimeType }) : new MediaRecorder(micStream);
+
+    activeRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        recordedChunks.push(event.data);
+      }
+    };
+
+    activeRecorder.onstop = async () => {
+      clearInterval(vadInterval);
+      if (silenceTimeout) {
+        clearTimeout(silenceTimeout);
+        silenceTimeout = null;
+      }
+
+      const mime = activeRecorder ? (activeRecorder.mimeType || 'audio/webm') : 'audio/webm';
+      const audioBlob = new Blob(recordedChunks, { type: mime });
+      recordedChunks = [];
+
+      const input = document.getElementById(`${role}-text-input`);
+      const manualText = input ? input.value.trim() : '';
+
+      if (audioBlob.size > 1500 && hasSpoken) {
+        await processRecordedVoice(role, audioBlob, manualText);
+      } else if (manualText) {
+        submitTurn(role, manualText);
+      } else if (audioBlob.size > 2000) {
+        await processRecordedVoice(role, audioBlob, manualText);
+      } else {
+        if (waveState) waveState.textContent = 'Tap mic or say option below';
+      }
+    };
+
+    activeRecorder.start(250);
   } catch (err) {
-    // If browser blocks autoplay or rec is already running
-    console.debug(`Speech start skipped for ${role}:`, err.message);
+    console.warn(`MediaRecorder unavailable (${err.message}). Starting Web Speech API fallback.`);
+    startWebSpeechFallback(role);
   }
 }
 
@@ -1415,26 +1468,206 @@ function stopListening(role, cancel = false) {
   const roleState = state[role];
   roleState.isListening = false;
 
+  clearInterval(vadInterval);
+  if (silenceTimeout) {
+    clearTimeout(silenceTimeout);
+    silenceTimeout = null;
+  }
+
   const micBtn = document.getElementById(`${role}-mic-btn`);
   if (micBtn) {
     micBtn.classList.remove('recording');
     micBtn.title = 'Speak to Agent';
   }
   const sendBtn = document.getElementById(`${role}-send-btn`);
-  if (sendBtn) sendBtn.textContent = 'Say';
+  if (sendBtn) {
+    sendBtn.textContent = 'Say';
+    sendBtn.classList.remove('recording-active');
+  }
   const wave = role === 'worker' ? workerWave : ownerWave;
   if (wave && !roleState.isSpeaking) wave.setActive(false);
 
+  // Stop Web Speech fallback if active
   const rec = role === 'worker' ? workerRec : ownerRec;
   if (rec) {
     try {
-      if (cancel) {
-        rec.abort();
-      } else {
-        rec.stop();
-      }
+      if (cancel) rec.abort();
+      else rec.stop();
     } catch (e) {}
   }
+
+  // Stop MediaRecorder
+  if (activeRecorder && activeRecorder.state !== 'inactive') {
+    if (cancel) {
+      recordedChunks = [];
+      try { activeRecorder.stop(); } catch (e) {}
+    } else {
+      try { activeRecorder.stop(); } catch (e) {}
+    }
+  }
+}
+
+async function processRecordedVoice(role, audioBlob, fallbackText = '') {
+  isProcessingVoice = true;
+  const waveState = document.getElementById(`${role}-wave-state`);
+  const inputEl = document.getElementById(`${role}-text-input`);
+  if (waveState) waveState.textContent = 'Transcribing voice via Groq Whisper...';
+
+  try {
+    const formData = new FormData();
+    formData.append('file', audioBlob, 'speech.webm');
+    // On GREETING, omit language so Groq Whisper accurately detects any language
+    if (state[role].currentState !== 'GREETING') {
+      formData.append('language', state[role].lang);
+    }
+
+    const res = await fetch(`${API_BASE}/voice/transcribe`, {
+      method: 'POST',
+      body: formData
+    });
+
+    if (!res.ok) {
+      throw new Error(`Groq Whisper returned HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const transcript = (data.transcript || '').trim();
+
+    if (transcript) {
+      if (inputEl) inputEl.value = transcript;
+      if (waveState) waveState.textContent = `Heard: "${transcript}"`;
+      await submitTurn(role, transcript);
+    } else if (fallbackText) {
+      await submitTurn(role, fallbackText);
+    } else {
+      if (waveState) waveState.textContent = 'Could not understand audio. Try again or tap chip.';
+    }
+  } catch (err) {
+    console.warn('Voice transcription failed:', err);
+    if (fallbackText) {
+      await submitTurn(role, fallbackText);
+    } else {
+      if (waveState) waveState.textContent = 'Voice error. Type or tap option below.';
+    }
+  } finally {
+    isProcessingVoice = false;
+  }
+}
+
+function startWebSpeechFallback(role) {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    const waveState = document.getElementById(`${role}-wave-state`);
+    if (waveState) waveState.textContent = 'Mic unavailable. Type answer or tap chip below.';
+    return;
+  }
+
+  const rec = role === 'worker' ? workerRec : ownerRec;
+  if (!rec) return;
+
+  try {
+    const langMap = { 'hi': 'hi-IN', 'te': 'te-IN', 'ml': 'ml-IN', 'en': 'en-IN' };
+    rec.lang = langMap[state[role].lang] || 'en-IN';
+    rec.start();
+  } catch (err) {
+    console.debug(`Web Speech start skipped for ${role}:`, err.message);
+  }
+}
+
+function setupSpeechRecognition(role) {
+  const micBtn = document.getElementById(`${role}-mic-btn`);
+  if (!micBtn) return;
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRec) {
+    try {
+      const rec = new SpeechRec();
+      rec.continuous = false;
+      rec.interimResults = true;
+
+      rec.onstart = () => {
+        state[role].isListening = true;
+        micBtn.classList.add('recording');
+        micBtn.title = 'Listening... Click to finish speaking';
+        const sendBtn = document.getElementById(`${role}-send-btn`);
+        if (sendBtn) {
+          sendBtn.textContent = 'Done Speaking';
+          sendBtn.classList.add('recording-active');
+        }
+        const wave = role === 'worker' ? workerWave : ownerWave;
+        if (wave) wave.setActive(true);
+        const waveState = document.getElementById(`${role}-wave-state`);
+        if (waveState) waveState.textContent = 'Listening (Speak now)...';
+      };
+
+      rec.onresult = (event) => {
+        let interim = '';
+        let final = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            final += event.results[i][0].transcript;
+          } else {
+            interim += event.results[i][0].transcript;
+          }
+        }
+
+        const input = document.getElementById(`${role}-text-input`);
+        const transcript = (final || interim).trim();
+        if (input && transcript) {
+          input.value = transcript;
+        }
+
+        if (final.trim()) {
+          stopListening(role, false);
+          submitTurn(role, final.trim());
+        }
+      };
+
+      rec.onend = () => {
+        state[role].isListening = false;
+        micBtn.classList.remove('recording');
+        micBtn.title = 'Speak to Agent';
+        const sendBtn = document.getElementById(`${role}-send-btn`);
+        if (sendBtn) {
+          sendBtn.textContent = 'Say';
+          sendBtn.classList.remove('recording-active');
+        }
+        const wave = role === 'worker' ? workerWave : ownerWave;
+        if (wave && !state[role].isSpeaking) wave.setActive(false);
+      };
+
+      rec.onerror = (e) => {
+        if (e.error !== 'no-speech' && e.error !== 'aborted') {
+          console.warn(`Web Speech on ${role}:`, e.error);
+        }
+        stopListening(role, true);
+      };
+
+      if (role === 'worker') workerRec = rec;
+      else ownerRec = rec;
+    } catch (err) {
+      console.warn(`Web Speech setup failed for ${role}:`, err);
+    }
+  }
+
+  micBtn.addEventListener('click', () => {
+    if (state[role].isListening) {
+      // User tapped mic button while recording -> finish turn
+      const input = document.getElementById(`${role}-text-input`);
+      const val = input ? input.value.trim() : '';
+      stopListening(role, false);
+      if (val && (!activeRecorder || activeRecorder.state === 'inactive')) {
+        submitTurn(role, val);
+      }
+    } else {
+      if (state[role].isSpeaking && state.worker.currentAudio) {
+        state.worker.currentAudio.pause();
+        state.worker.currentAudio = null;
+        state.worker.isSpeaking = false;
+      }
+      startListening(role);
+    }
+  });
 }
 
 // 60-Second Demo Pitch Presets

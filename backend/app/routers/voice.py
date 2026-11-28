@@ -1,6 +1,6 @@
 import logging
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
-from app.services.voice import generate_edge_tts_audio_async, transcribe_audio_whisper
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from app.services.voice import generate_edge_tts_audio_async, transcribe_audio_groq
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/voice", tags=["voice"])
@@ -27,22 +27,37 @@ async def text_to_speech(
 
 
 @router.post("/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)):
-    """Transcribe voice audio using local faster-whisper if installed, or report fallback."""
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    language: str | None = Form(None),
+):
+    """Transcribe voice audio using Groq Whisper (whisper-large-v3-turbo)."""
     try:
         content = await file.read()
-        transcript = transcribe_audio_whisper(content)
+        if not content:
+            raise HTTPException(status_code=422, detail="Empty audio payload")
+
+        filename = file.filename or "speech.webm"
+        lang_code = (
+            language.strip().lower()
+            if language and language.strip() and language.strip().lower() != "null"
+            else None
+        )
+
+        transcript = transcribe_audio_groq(
+            content,
+            filename=filename,
+            language=lang_code,
+        )
         if transcript:
-            return {"transcript": transcript, "fallback": False}
-        return {
-            "transcript": "",
-            "fallback": True,
-            "detail": "Use browser SpeechRecognition or text input fallback",
-        }
+            return {"transcript": transcript}
+
+        raise HTTPException(
+            status_code=502,
+            detail="Transcription failed or Groq Whisper returned empty transcript",
+        )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.warning(f"Voice transcription error: {e}")
-        return {
-            "transcript": "",
-            "fallback": True,
-            "detail": str(e),
-        }
+        logger.error(f"Voice transcription error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

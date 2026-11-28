@@ -110,25 +110,67 @@ async def generate_edge_tts_audio_async(text: str, language: str = "en") -> byte
 
 
 def generate_edge_tts_audio(text: str, language: str = "en") -> bytes:
-    """Synchronous wrapper for generating edge-tts audio bytes."""
+    """Synchronous helper for generating edge-tts audio bytes."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop and loop.is_running():
+        # Running in existing event loop
+        import nest_asyncio  # type: ignore
+        nest_asyncio.apply()
+        return loop.run_until_complete(generate_edge_tts_audio_async(text, language))
     return asyncio.run(generate_edge_tts_audio_async(text, language))
 
 
-def transcribe_audio_whisper(audio_bytes: bytes) -> str | None:
-    """Transcribe audio using faster-whisper if installed locally, else None."""
+def transcribe_audio_groq(
+    audio_bytes: bytes,
+    filename: str = "speech.webm",
+    language: str | None = None,
+) -> str | None:
+    """Transcribe audio using Groq Whisper (whisper-large-v3-turbo)."""
+    if not settings.groq_api_key or not audio_bytes:
+        logger.warning("Groq Whisper transcription skipped: Missing API key or empty audio bytes")
+        return None
+
+    valid_langs = {"en", "hi", "te", "ml"}
+    data: dict[str, Any] = {
+        "model": "whisper-large-v3-turbo",
+        "response_format": "json",
+    }
+    # Pass language only when set to a valid ISO code; omit on GREETING for multilingual detection
+    if language and language.strip().lower() in valid_langs:
+        data["language"] = language.strip().lower()
+
+    content_type = "audio/webm"
+    if filename.endswith(".wav"):
+        content_type = "audio/wav"
+    elif filename.endswith(".mp3"):
+        content_type = "audio/mpeg"
+    elif filename.endswith(".ogg") or filename.endswith(".opus"):
+        content_type = "audio/ogg"
+
+    files = {
+        "file": (filename, audio_bytes, content_type),
+    }
+
     try:
-        import io
-        import tempfile
-        from faster_whisper import WhisperModel  # type: ignore
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                files=files,
+                data=data,
+            )
+            if resp.status_code != 200:
+                logger.warning(f"Groq Whisper returned HTTP {resp.status_code}: {resp.text}")
+                return None
 
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp.write(audio_bytes)
-            tmp_path = tmp.name
-
-        model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(tmp_path)
-        text = " ".join(seg.text for seg in segments).strip()
-        return text if text else None
+            res_json = resp.json()
+            text = (res_json.get("text") or "").strip()
+            logger.info(f"Groq Whisper transcribed {len(audio_bytes)} bytes -> '{text}'")
+            return text if text else None
     except Exception as e:
-        logger.info(f"faster-whisper transcription fallback active: {e}")
+        logger.warning(f"Groq Whisper transcription error: {e}")
         return None
