@@ -110,6 +110,9 @@ const state = {
 };
 
 let callTimerInterval = null;
+let workerRec = null;
+let ownerRec = null;
+let ttsPlaybackTimeout = null;
 
 // Web Audio API Synthesizer
 class AudioSynth {
@@ -348,6 +351,14 @@ function startWorkerCall() {
   state.worker.callSeconds = 0;
   synth.playChime('call_connect');
 
+  // Reset to clean session if previous call was completed or not set
+  if (!state.worker.sessionId || state.worker.currentState === 'APPLIED_END') {
+    state.worker.sessionId = 'sess_w_' + Math.random().toString(36).substring(2, 9);
+    state.worker.currentState = 'GREETING';
+    state.worker.slots = {};
+    state.worker.matchedJobs = [];
+  }
+
   // Switch UI views
   const dialerView = document.getElementById('worker-dialer-view');
   const activeView = document.getElementById('worker-active-call-view');
@@ -366,6 +377,13 @@ function startWorkerCall() {
   // Active language badge
   const langBadge = document.getElementById('worker-active-lang-badge');
   if (langBadge) langBadge.textContent = state.worker.lang.toUpperCase();
+
+  // Session ID display
+  const sessionEl = document.getElementById('worker-session-id');
+  if (sessionEl) sessionEl.textContent = state.worker.sessionId;
+
+  // Render initial state stepper
+  renderStepper('worker', WORKER_STATES, state.worker.currentState);
 
   // Start call timer
   const timerEl = document.getElementById('worker-call-timer');
@@ -387,14 +405,20 @@ function startWorkerCall() {
   };
   const greeting = greetings[state.worker.lang] || greetings['en'];
   updateWorkerPromptDisplay(greeting);
-  playSpokenVoice(greeting, state.worker.lang);
   renderWorkerActionSurface('GREETING');
+  playSpokenVoice(greeting, state.worker.lang);
 }
 
 function endWorkerCall() {
   state.worker.callActive = false;
   synth.playChime('hangup');
   clearInterval(callTimerInterval);
+
+  stopListening('worker', true);
+  if (ttsPlaybackTimeout) {
+    clearTimeout(ttsPlaybackTimeout);
+    ttsPlaybackTimeout = null;
+  }
 
   if (state.worker.currentAudio) {
     state.worker.currentAudio.pause();
@@ -513,7 +537,52 @@ function renderWorkerActionSurface(currentState, data = {}) {
 function playSpokenVoice(text, lang = 'en') {
   if (!text || !text.trim()) return;
 
-  // 1. Try backend Edge-TTS neural audio endpoint
+  // 1. Mute/pause mic capture immediately so mic does not hear agent output
+  stopListening('worker', true);
+  stopListening('owner', true);
+
+  state.worker.isSpeaking = true;
+  if (workerWave) workerWave.setSpeaking(true);
+  const waveState = document.getElementById('worker-wave-state');
+  if (waveState) waveState.textContent = `Agent Speaking (${lang.toUpperCase()})...`;
+
+  if (ttsPlaybackTimeout) {
+    clearTimeout(ttsPlaybackTimeout);
+    ttsPlaybackTimeout = null;
+  }
+
+  const onTtsFinished = () => {
+    state.worker.isSpeaking = false;
+    if (workerWave) workerWave.setSpeaking(false);
+    if (ttsPlaybackTimeout) {
+      clearTimeout(ttsPlaybackTimeout);
+      ttsPlaybackTimeout = null;
+    }
+
+    // Automatically re-enable listening if call is active and conversation is open
+    if (state.worker.callActive && state.worker.currentState !== 'APPLIED_END') {
+      const waveStateEl = document.getElementById('worker-wave-state');
+      if (waveStateEl) waveStateEl.textContent = 'Listening (Speak now)...';
+      setTimeout(() => {
+        if (state.worker.callActive && !state.worker.isSpeaking) {
+          startListening('worker');
+        }
+      }, 350);
+    } else if (state.worker.currentState === 'APPLIED_END') {
+      const waveStateEl = document.getElementById('worker-wave-state');
+      if (waveStateEl) waveStateEl.textContent = 'Call Completed · SMS Sent';
+    }
+  };
+
+  // Safety fallback timeout: unlock turn-taking after 9s max if audio events fail
+  ttsPlaybackTimeout = setTimeout(() => {
+    if (state.worker.isSpeaking) {
+      console.info('TTS safety timeout reached, unlocking turn-taking.');
+      onTtsFinished();
+    }
+  }, 9000);
+
+  // 1. Backend Edge-TTS neural audio endpoint
   const encodedText = encodeURIComponent(text.trim());
   const ttsUrl = `${API_BASE}/voice/tts?text=${encodedText}&lang=${lang}`;
 
@@ -528,31 +597,30 @@ function playSpokenVoice(text, lang = 'en') {
   audio.onplay = () => {
     state.worker.isSpeaking = true;
     if (workerWave) workerWave.setSpeaking(true);
-    const waveState = document.getElementById('worker-wave-state');
-    if (waveState) waveState.textContent = 'Agent Speaking (Edge-TTS)...';
+    const ws = document.getElementById('worker-wave-state');
+    if (ws) ws.textContent = `Agent Speaking (${lang.toUpperCase()})...`;
   };
 
   audio.onended = () => {
-    state.worker.isSpeaking = false;
-    if (workerWave) workerWave.setSpeaking(false);
-    const waveState = document.getElementById('worker-wave-state');
-    if (waveState) waveState.textContent = 'Listening (Say something)...';
+    onTtsFinished();
   };
 
   audio.onerror = () => {
-    // 2. Fallback to browser window.speechSynthesis
     console.info('Edge-TTS endpoint fallback -> using window.speechSynthesis');
-    speakTextBrowser(text, lang);
+    speakTextBrowser(text, lang, onTtsFinished);
   };
 
   audio.play().catch(e => {
     console.info('Audio autoplay prevented, falling back to speech synthesis:', e);
-    speakTextBrowser(text, lang);
+    speakTextBrowser(text, lang, onTtsFinished);
   });
 }
 
-function speakTextBrowser(text, lang = 'en') {
-  if (!state.speechSynthEnabled || !('speechSynthesis' in window)) return;
+function speakTextBrowser(text, lang = 'en', onEndCallback = null) {
+  if (!state.speechSynthEnabled || !('speechSynthesis' in window)) {
+    if (onEndCallback) onEndCallback();
+    return;
+  }
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -560,16 +628,30 @@ function speakTextBrowser(text, lang = 'en') {
     utterance.lang = langMap[lang] || 'en-IN';
 
     utterance.onstart = () => {
+      state.worker.isSpeaking = true;
       if (workerWave) workerWave.setSpeaking(true);
       if (ownerWave) ownerWave.setSpeaking(true);
     };
     utterance.onend = () => {
-      if (workerWave) workerWave.setSpeaking(false);
-      if (ownerWave) ownerWave.setSpeaking(false);
+      if (onEndCallback) onEndCallback();
+      else {
+        state.worker.isSpeaking = false;
+        if (workerWave) workerWave.setSpeaking(false);
+        if (ownerWave) ownerWave.setSpeaking(false);
+      }
+    };
+    utterance.onerror = () => {
+      if (onEndCallback) onEndCallback();
+      else {
+        state.worker.isSpeaking = false;
+        if (workerWave) workerWave.setSpeaking(false);
+        if (ownerWave) ownerWave.setSpeaking(false);
+      }
     };
     window.speechSynthesis.speak(utterance);
   } catch (err) {
     console.warn('Speech synthesis failed:', err);
+    if (onEndCallback) onEndCallback();
   }
 }
 
@@ -583,6 +665,9 @@ async function submitTurn(role, text) {
   if (!text || !text.trim()) return;
   const cleanText = text.trim();
 
+  // Stop mic listening cleanly before dispatching the turn
+  stopListening(role, true);
+
   if (inputEl) inputEl.value = '';
   appendChatBubble(role, 'user', cleanText);
 
@@ -590,7 +675,7 @@ async function submitTurn(role, text) {
   if (ripple) ripple.classList.add(role === 'worker' ? 'active-saffron' : 'active-emerald');
 
   const waveLabel = document.getElementById(`${role}-wave-state`);
-  if (waveLabel) waveLabel.textContent = 'Voice Transmission: Active';
+  if (waveLabel) waveLabel.textContent = 'Voice Transmission: Processing...';
 
   try {
     const payload = {
@@ -617,28 +702,34 @@ async function submitTurn(role, text) {
     roleState.lang = data.language || roleState.lang;
     roleState.slots = data.slots || {};
 
+    // Keep active language badge updated
+    if (role === 'worker') {
+      const langBadge = document.getElementById('worker-active-lang-badge');
+      if (langBadge) langBadge.textContent = roleState.lang.toUpperCase();
+    }
+
     renderStepper(role, role === 'worker' ? WORKER_STATES : OWNER_STATES, data.state);
     if (role === 'owner') renderQuickChips('owner');
+
+    if (role === 'worker') {
+      renderWorkerActionSurface(data.state, data);
+    }
 
     if (data.reply_text) {
       appendChatBubble(role, 'system', data.reply_text);
       if (role === 'worker') {
         updateWorkerPromptDisplay(data.reply_text);
-        playSpokenVoice(data.reply_text, data.language);
-      } else {
-        playSpokenVoice(data.reply_text, data.language);
       }
-    }
-
-    if (role === 'worker') {
-      renderWorkerActionSurface(data.state, data);
+      playSpokenVoice(data.reply_text, data.language);
     }
 
     if (data.event) {
       handleSimEvent(data.event);
     }
 
-    if (waveLabel) waveLabel.textContent = `State: ${data.state} (Active)`;
+    if (waveLabel && !state.worker.isSpeaking) {
+      waveLabel.textContent = `State: ${data.state} (Active)`;
+    }
   } catch (err) {
     console.error(`Error submitting ${role} turn:`, err);
     appendChatBubble(role, 'system', `⚠️ Error: ${err.message}`);
@@ -1148,7 +1239,11 @@ function initEventListeners() {
     workerForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const input = document.getElementById('worker-text-input');
-      submitTurn('worker', input ? input.value : '');
+      const text = input ? input.value.trim() : '';
+      stopListening('worker', true);
+      if (text) {
+        submitTurn('worker', text);
+      }
     });
   }
 
@@ -1158,7 +1253,11 @@ function initEventListeners() {
     ownerForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const input = document.getElementById('owner-text-input');
-      submitTurn('owner', input ? input.value : '');
+      const text = input ? input.value.trim() : '';
+      stopListening('owner', true);
+      if (text) {
+        submitTurn('owner', text);
+      }
     });
   }
 
@@ -1204,53 +1303,138 @@ function setupSpeechRecognition(role) {
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRec) {
-    micBtn.title = 'Speech Recognition unsupported. Use text or quick chips.';
+    micBtn.title = 'Speech Recognition unsupported in this browser. Use text or quick chips.';
     return;
   }
 
-  const rec = new SpeechRec();
-  rec.continuous = false;
-  rec.interimResults = false;
+  try {
+    const rec = new SpeechRec();
+    rec.continuous = false;
+    rec.interimResults = true;
 
-  micBtn.addEventListener('click', () => {
-    if (state[role].isListening) {
-      rec.stop();
-      return;
-    }
-
-    try {
-      rec.lang = state[role].lang === 'hi' ? 'hi-IN' :
-                 state[role].lang === 'te' ? 'te-IN' :
-                 state[role].lang === 'ml' ? 'ml-IN' : 'en-IN';
-      rec.start();
+    rec.onstart = () => {
       state[role].isListening = true;
       micBtn.classList.add('recording');
+      micBtn.title = 'Listening... Click to finish speaking';
+      const sendBtn = document.getElementById(`${role}-send-btn`);
+      if (sendBtn) sendBtn.textContent = 'Done Speaking';
       const wave = role === 'worker' ? workerWave : ownerWave;
-      wave.setActive(true);
-    } catch (err) {
-      micBtn.classList.remove('recording');
+      if (wave) wave.setActive(true);
+      const waveState = document.getElementById(`${role}-wave-state`);
+      if (waveState) waveState.textContent = 'Listening (Speak now)...';
+    };
+
+    rec.onresult = (event) => {
+      let interim = '';
+      let final = '';
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        if (event.results[i].isFinal) {
+          final += event.results[i][0].transcript;
+        } else {
+          interim += event.results[i][0].transcript;
+        }
+      }
+
+      const input = document.getElementById(`${role}-text-input`);
+      const transcript = (final || interim).trim();
+      if (input && transcript) {
+        input.value = transcript;
+      }
+
+      // If final transcript reached, finish turn cleanly
+      if (final.trim()) {
+        stopListening(role, false);
+        submitTurn(role, final.trim());
+      }
+    };
+
+    rec.onend = () => {
       state[role].isListening = false;
-    }
-  });
+      micBtn.classList.remove('recording');
+      micBtn.title = 'Speak to Agent';
+      const sendBtn = document.getElementById(`${role}-send-btn`);
+      if (sendBtn) sendBtn.textContent = 'Say';
+      const wave = role === 'worker' ? workerWave : ownerWave;
+      if (wave && !state[role].isSpeaking) wave.setActive(false);
+    };
 
-  rec.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    const input = document.getElementById(`${role}-text-input`);
-    if (input) input.value = transcript;
-    submitTurn(role, transcript);
-  };
+    rec.onerror = (e) => {
+      if (e.error !== 'no-speech' && e.error !== 'aborted') {
+        console.warn(`Speech recognition on ${role}:`, e.error);
+      }
+      stopListening(role, true);
+    };
 
-  rec.onend = () => {
-    state[role].isListening = false;
+    if (role === 'worker') workerRec = rec;
+    else ownerRec = rec;
+
+    micBtn.addEventListener('click', () => {
+      if (state[role].isListening) {
+        // If already listening, clicking stops and submits current text if any
+        const input = document.getElementById(`${role}-text-input`);
+        const val = input ? input.value.trim() : '';
+        stopListening(role, false);
+        if (val) {
+          submitTurn(role, val);
+        }
+      } else {
+        // If agent was speaking, interrupt cleanly
+        if (state[role].isSpeaking && state.worker.currentAudio) {
+          state.worker.currentAudio.pause();
+          state.worker.currentAudio = null;
+          state.worker.isSpeaking = false;
+        }
+        startListening(role);
+      }
+    });
+
+  } catch (err) {
+    console.warn(`Speech recognition setup failed for ${role}:`, err);
+  }
+}
+
+function startListening(role) {
+  const roleState = state[role];
+  if (roleState.isSpeaking) return; // Mute while agent speaks
+  if (roleState.isListening) return;
+
+  const rec = role === 'worker' ? workerRec : ownerRec;
+  if (!rec) return;
+
+  try {
+    const langMap = { 'hi': 'hi-IN', 'te': 'te-IN', 'ml': 'ml-IN', 'en': 'en-IN' };
+    rec.lang = langMap[roleState.lang] || 'en-IN';
+    rec.start();
+  } catch (err) {
+    // If browser blocks autoplay or rec is already running
+    console.debug(`Speech start skipped for ${role}:`, err.message);
+  }
+}
+
+function stopListening(role, cancel = false) {
+  const roleState = state[role];
+  roleState.isListening = false;
+
+  const micBtn = document.getElementById(`${role}-mic-btn`);
+  if (micBtn) {
     micBtn.classList.remove('recording');
-    const wave = role === 'worker' ? workerWave : ownerWave;
-    wave.setActive(false);
-  };
+    micBtn.title = 'Speak to Agent';
+  }
+  const sendBtn = document.getElementById(`${role}-send-btn`);
+  if (sendBtn) sendBtn.textContent = 'Say';
+  const wave = role === 'worker' ? workerWave : ownerWave;
+  if (wave && !roleState.isSpeaking) wave.setActive(false);
 
-  rec.onerror = () => {
-    state[role].isListening = false;
-    micBtn.classList.remove('recording');
-  };
+  const rec = role === 'worker' ? workerRec : ownerRec;
+  if (rec) {
+    try {
+      if (cancel) {
+        rec.abort();
+      } else {
+        rec.stop();
+      }
+    } catch (e) {}
+  }
 }
 
 // 60-Second Demo Pitch Presets
