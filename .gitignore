@@ -1,0 +1,25 @@
+# Environment variables and secrets
+.env
+.env.local
+*.env
+
+# Python Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Local PostgreSQL database cluster & logs
+pgdata/
+*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
