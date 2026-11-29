@@ -1051,7 +1051,7 @@ async function markAttendance() {
   }
 
   if (!appId) {
-    showToast('Attendance Notice', 'No active hired application found. Please run Preset 1, 2, and 3 first.', 'crimson', '⚠️');
+    showToast('Attendance Notice', 'No active hired application found in database.', 'crimson', '⚠️');
     return;
   }
 
@@ -1252,7 +1252,7 @@ function renderActiveJobsTable(jobs) {
   if (!tbody) return;
 
   if (jobs.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No jobs in database. Use Preset 1 to seed immediately.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No jobs in database. Owner can post a job via voice call.</td></tr>`;
     return;
   }
 
@@ -1486,8 +1486,7 @@ function initEventListeners() {
     });
   });
 
-  // Presets
-  initPitchPresets();
+
 }
 
 // ==========================================================================
@@ -1837,182 +1836,6 @@ function setupSpeechRecognition(role) {
       }
       startListening(role);
     }
-  });
-}
-
-// 60-Second Demo Pitch Presets
-function initPitchPresets() {
-  // Preset 1: Seed Kochi Owner Job
-  addSafeListener('btn-preset-seed', 'click', async () => {
-    showToast('Executing Preset 1', 'Owner posting a 3-seat job in Kochi...', 'emerald', '⚡');
-
-    state.owner.sessionId = 'sess_o_' + Math.random().toString(36).substring(2, 9);
-    state.owner.currentState = 'GREETING';
-    const sessEl = document.getElementById('owner-session-id');
-    if (sessEl) sessEl.textContent = `sess:${state.owner.sessionId.slice(-6)}`;
-    const streamEl = document.getElementById('owner-transcript-stream');
-    if (streamEl) streamEl.innerHTML = '<div class="chat-timestamp">Voice Session Initialized</div>';
-    renderStepper('owner', OWNER_STATES, 'GREETING');
-
-    const steps = [
-      'English',
-      'Masonry Construction',
-      '3',
-      'Kerala',
-      'Ernakulam',
-      'Aluva',
-      'Today',
-      '08:00 AM',
-      '900',
-      'Yes',
-      'Yes',
-      'Yes'
-    ];
-
-    for (const text of steps) {
-      await submitTurn('owner', text);
-      await sleep(150);
-    }
-
-    synth.playChime('success');
-    showToast('Preset 1 Complete', 'Kochi Job published (3 open seats @ ₹900/day).', 'emerald', '✓');
-    triggerAdminSync();
-  });
-
-  // Preset 2: Worker Places Voice Call & Applies
-  addSafeListener('btn-preset-worker', 'click', async () => {
-    showToast('Placing Voice Call', 'Worker dialing DhvaniWork Helpline in Malayalam...', 'saffron', '📞');
-
-    // Fresh worker session
-    state.worker.sessionId = 'sess_w_' + Math.random().toString(36).substring(2, 9);
-    state.worker.currentState = 'GREETING';
-    const sessEl = document.getElementById('worker-session-id');
-    if (sessEl) sessEl.textContent = `sess:${state.worker.sessionId.slice(-6)}`;
-    const streamEl = document.getElementById('worker-transcript-stream');
-    if (streamEl) streamEl.innerHTML = '<div class="chat-timestamp">Voice Session Initialized</div>';
-    renderStepper('worker', WORKER_STATES, 'GREETING');
-
-    // Open active call screen
-    startWorkerCall();
-    await sleep(400);
-
-    const steps = [
-      'Malayalam',
-      'Ramesh Kumar',
-      'Construction',
-      'Kerala',
-      'Ernakulam',
-      'Aluva',
-      'Today',
-      '08:00 AM',
-      '850',
-      '1',
-      'Yes'
-    ];
-
-    for (const text of steps) {
-      await submitTurn('worker', text);
-      await sleep(180);
-    }
-
-    synth.playChime('success');
-    showToast('Preset 2 Complete', 'Application submitted to Kochi Owner via Voice Call!', 'saffron', '✓');
-    triggerAdminSync();
-  });
-
-  // Preset 3: Owner Hires & Locks Seat
-  addSafeListener('btn-preset-hire', 'click', async () => {
-    showToast('Executing Preset 3', 'Owner hiring first applicant and locking seat...', 'emerald', '⚡');
-
-    let appId = state.worker.lastApplicationId;
-    if (!appId) {
-      const res = await fetch(`${API_BASE}/admin/stats`);
-      if (res.ok) {
-        const data = await res.json();
-        const apps = data.applications || [];
-        const interested = apps.find(a => a.status === 'interested') || apps[0];
-        if (interested) appId = interested.id;
-      }
-    }
-
-    if (appId) {
-      await decideHire(appId, true);
-    } else {
-      showToast('Preset 3 Notice', 'No applicant found. Run Preset 1 & 2 first!', 'crimson', '⚠️');
-    }
-  });
-
-  // Preset 4: Attend & Pay
-  addSafeListener('btn-preset-attend', 'click', async () => {
-    showToast('Executing Preset 4', 'Checking in worker attendance & dual-confirming UPI payment...', 'emerald', '⚡');
-    await markAttendance();
-    await sleep(300);
-    await confirmPayment('worker', true);
-    await sleep(300);
-    await confirmPayment('owner', true);
-  });
-
-  // Preset 5: Test Cross-State Boundary Block
-  addSafeListener('btn-preset-cross', 'click', async () => {
-    showToast('Testing Cross-State Block', 'Worker searching from West Bengal against Kerala jobs...', 'crimson', '🛡️');
-
-    state.worker.sessionId = 'sess_w_wb_' + Math.random().toString(36).substring(2, 6);
-    state.worker.currentState = 'GREETING';
-    const sessEl = document.getElementById('worker-session-id');
-    if (sessEl) sessEl.textContent = `sess:${state.worker.sessionId.slice(-6)}`;
-    const streamEl = document.getElementById('worker-transcript-stream');
-    if (streamEl) streamEl.innerHTML = '<div class="chat-timestamp">Cross-State Boundary Test Session</div>';
-    renderStepper('worker', WORKER_STATES, 'GREETING');
-
-    startWorkerCall();
-    await sleep(300);
-
-    const steps = [
-      'Hindi',
-      'Subhash Roy',
-      'Construction',
-      'West Bengal',
-      'Kolkata',
-      'Howrah',
-      'Today',
-      '08:00 AM',
-      '800'
-    ];
-
-    for (const text of steps) {
-      await submitTurn('worker', text);
-      await sleep(150);
-    }
-
-    showToast('Boundary Guard Active', 'Kerala jobs correctly blocked for West Bengal worker to protect local labor markets.', 'crimson', '🛡️');
-  });
-
-  // Reset Sessions
-  addSafeListener('btn-reset-sessions', 'click', () => {
-    state.worker.sessionId = 'sess_w_' + Math.random().toString(36).substring(2, 9);
-    state.owner.sessionId = 'sess_o_' + Math.random().toString(36).substring(2, 9);
-    state.worker.currentState = 'GREETING';
-    state.owner.currentState = 'GREETING';
-    state.worker.lastApplicationId = null;
-    state.owner.lastJobId = null;
-
-    endWorkerCall();
-
-    const wStream = document.getElementById('worker-transcript-stream');
-    if (wStream) wStream.innerHTML = '<div class="chat-timestamp">Session Reset • Voice Ready</div>';
-    const oStream = document.getElementById('owner-transcript-stream');
-    if (oStream) oStream.innerHTML = '<div class="chat-timestamp">Session Reset • Voice Ready</div>';
-    const oAppList = document.getElementById('owner-applicants-list');
-    if (oAppList) oAppList.innerHTML = '<div class="applicant-placeholder">Incoming applications appear here.</div>';
-
-    const wPost = document.getElementById('worker-post-actions');
-    if (wPost) wPost.classList.add('hidden');
-    const oPost = document.getElementById('owner-post-actions');
-    if (oPost) oPost.classList.add('hidden');
-
-    initSteppers();
-    bootstrapSessions();
-    showToast('Simulator Reset', 'Worker & Owner session IDs regenerated.', 'emerald', '🔄');
   });
 }
 

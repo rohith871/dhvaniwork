@@ -649,6 +649,10 @@ def advance_session(
                         "open_seats_remaining": open_seats_remaining,
                         "status": "hired",
                     }
+                    slots["application_id"] = str(app_row["id"])
+                    slots["job_id"] = str(job_id)
+                    slots["worker_id"] = str(worker_id)
+                    slots["booking_status"] = "hired"
                     state = "APPLIED_END"
                     valid_step = True
 
@@ -799,6 +803,8 @@ def advance_session(
                     "seats_total": job_row["seats_total"],
                     "state": job_row["state"],
                 }
+                slots["job_id"] = str(job_row["id"])
+                slots["owner_id"] = str(owner_id)
                 state = "POSTED_END"
                 valid_step = True
 
