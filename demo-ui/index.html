@@ -278,9 +278,9 @@
         </div>
       </section>
 
-      <!-- RIGHT: Owner ("Employer") Phone Simulator -->
+      <!-- RIGHT: Owner ("Employer") Phone Simulator (Real Call Mode) -->
       <section class="phone-wrapper owner-theme">
-        <div class="phone-mockup">
+        <div class="phone-mockup" id="owner-phone-mockup">
           <!-- Phone Speaker Notch -->
           <div class="phone-notch">
             <div class="camera-lens"></div>
@@ -290,60 +290,128 @@
           <!-- Top Status Bar inside phone -->
           <div class="phone-status-bar">
             <span class="status-time" id="owner-clock">10:45 AM</span>
-            <span class="role-badge owner-badge">
-              <span class="dot-beacon emerald"></span> OWNER / नियोक्ता
+            <span class="role-badge owner-badge" id="owner-call-status-pill">
+              <span class="dot-beacon emerald" id="owner-call-dot"></span>
+              <span id="owner-call-status-text">CALL IDLE</span>
             </span>
             <div class="phone-signals">
-              <span class="sig-5g">5G VoNR</span>
+              <span class="sig-5g" id="owner-signal-tag">5G VoNR</span>
               <span class="sig-bars">●●●●</span>
             </div>
           </div>
 
-          <!-- Caller Card & Waveform -->
-          <div class="phone-header-card">
-            <div class="caller-info">
-              <div class="caller-avatar owner-avatar">
-                <span>🏗️</span>
-                <span class="voice-ripple" id="owner-ripple"></span>
+          <!-- VIEW A: DIALER SCREEN (When Call is Inactive) -->
+          <div class="phone-dialer-screen" id="owner-dialer-view">
+            <div class="agent-contact-card">
+              <div class="agent-avatar-ring emerald-ring">
+                <span class="agent-avatar-icon">🏗️</span>
               </div>
-              <div class="caller-meta">
-                <div class="caller-name">Kochi Buildcon Ltd. <span class="lang-tag" id="owner-lang-tag">EN</span></div>
-                <div class="caller-phone-input-row">
-                  <span class="phone-prefix">+91</span>
-                  <input type="text" id="owner-phone" class="phone-input" value="9123456780" maxlength="15" title="Owner Phone">
-                  <span class="session-badge" id="owner-session-id" title="Session UUID">sess:owner-01</span>
-                </div>
+              <div class="agent-contact-title">DhvaniWork Employer Helpline</div>
+              <div class="agent-contact-num">1800-ROZGAR (Toll Free)</div>
+              <div class="agent-contact-sub">Voice AI Job Posting & Verified Seat Lock</div>
+            </div>
+
+            <!-- Caller Profile Info -->
+            <div class="caller-profile-card">
+              <div class="profile-label">EMPLOYER (RECRUITER / नियोक्ता):</div>
+              <div class="profile-row">
+                <span class="profile-name">Kochi Buildcon Ltd.</span>
+                <span class="profile-phone">+91 <input type="text" id="owner-phone" class="phone-input" value="9123456780" maxlength="15"></span>
               </div>
             </div>
 
-            <!-- Waveform Canvas -->
-            <div class="waveform-box">
-              <canvas id="owner-waveform" width="280" height="42"></canvas>
-              <div class="waveform-status-label" id="owner-wave-state">Waveform: Idle (Voice Ready)</div>
+            <!-- Language Selection before calling -->
+            <div class="dialer-lang-box">
+              <div class="dialer-box-title">Select Call Language / भाषा चुनें:</div>
+              <div class="dialer-lang-grid">
+                <button class="dial-lang-btn owner-lang-btn active" data-lang="en">English <small>EN</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="hi">हिंदी <small>Hindi</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="te">తెలుగు <small>Telugu</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="ml">മലയാളം <small>Malayalam</small></button>
+              </div>
             </div>
 
-            <!-- Language Switcher Bar -->
-            <div class="lang-switch-bar">
-              <span class="lang-title">Language:</span>
-              <button class="lang-pill active" data-lang="en">EN <small>English</small></button>
-              <button class="lang-pill" data-lang="hi">HI <small>हिंदी</small></button>
-              <button class="lang-pill" data-lang="te">TE <small>తెలుగు</small></button>
-              <button class="lang-pill" data-lang="ml">ML <small>മലയാളം</small></button>
+            <!-- Big Glowing Call Button -->
+            <div class="dial-action-zone">
+              <button class="big-call-btn pulse-glow" id="btn-start-owner-call">
+                <span class="call-icon">📞</span>
+                <span class="call-label">Call Agent / जॉब पोस्ट करें</span>
+              </button>
+              <div class="call-hint">Instant Voice Job Posting • Zero Commission • AI Local Match</div>
             </div>
           </div>
 
-          <!-- State Machine Progress Stepper -->
-          <div class="state-stepper-box">
-            <div class="stepper-header">
-              <span class="stepper-title">Owner State Machine</span>
-              <span class="stepper-current-pill emerald" id="owner-state-pill">GREETING</span>
-            </div>
-            <div class="stepper-rail" id="owner-stepper-rail"></div>
-          </div>
+          <!-- VIEW B: ACTIVE CALL SCREEN (Minimal, Voice-First, No Clutter) -->
+          <div class="phone-active-call-screen hidden" id="owner-active-call-view">
 
-          <!-- Phone Conversation Stream -->
-          <div class="phone-transcript-viewport" id="owner-transcript-stream">
-            <div class="chat-timestamp">Voice Session Initialized</div>
+            <!-- Active Call Header with Timer -->
+            <div class="active-call-header">
+              <div class="active-call-left">
+                <div class="active-caller-name">DhvaniWork Voice Agent</div>
+                <div class="active-call-timer" id="owner-call-timer">00:00</div>
+              </div>
+              <div class="active-call-right">
+                <span class="hd-badge emerald-hd">HD AUDIO</span>
+                <span class="active-lang-badge emerald-badge" id="owner-active-lang-badge">EN</span>
+              </div>
+            </div>
+
+            <!-- State Machine Rail (Compact) -->
+            <div class="compact-stepper-box">
+              <div class="compact-stepper-top">
+                <span class="stepper-state-title">State: <strong id="owner-state-pill" style="color: var(--accent-emerald);">GREETING</strong></span>
+                <span class="session-badge emerald-sess" id="owner-session-id">sess:active</span>
+              </div>
+              <div class="stepper-rail" id="owner-stepper-rail"></div>
+            </div>
+
+            <!-- Central Voice Equalizer & Waveform -->
+            <div class="call-waveform-box">
+              <canvas id="owner-waveform" width="340" height="54"></canvas>
+              <div class="call-wave-status" id="owner-wave-state">Agent Speaking...</div>
+            </div>
+
+            <!-- Live Spoken Prompt Display (What Employer Hears Now) -->
+            <div class="spoken-prompt-card">
+              <div class="prompt-header">
+                <span class="prompt-icon">🔊</span>
+                <span class="prompt-label">Agent Voice Output (Spoken via Edge-TTS):</span>
+                <button class="replay-btn" id="btn-replay-owner-tts" title="Replay Spoken Audio">
+                  ▶ Replay
+                </button>
+              </div>
+              <div class="prompt-text" id="owner-current-prompt">
+                Connecting to DhvaniWork Employer Helpline...
+              </div>
+            </div>
+
+            <!-- Contextual Tactile Action Surface (Choice Triggers) -->
+            <div class="call-action-surface" id="owner-action-surface">
+              <!-- Dynamically populated choices (Quick chips, Yes/No, or Work Types) -->
+            </div>
+
+            <!-- Audio & Speech Input Bar (Hands-free mic + quick speak) -->
+            <div class="call-input-bar">
+              <button type="button" class="mic-toggle-btn active-call-mic" id="owner-mic-btn" title="Speak to Agent">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+                </svg>
+              </button>
+
+              <form class="speech-input-form" id="owner-input-form" style="flex: 1;">
+                <input type="text" id="owner-text-input" class="transcript-input call-text-input" placeholder="Speak into mic or type answer..." autocomplete="off">
+                <button type="submit" class="send-turn-btn emerald-btn" id="owner-send-btn">
+                  Say
+                </button>
+              </form>
+
+              <!-- Red Hang-Up / End Call Button -->
+              <button type="button" class="hangup-btn" id="btn-end-owner-call" title="End Call">
+                <span class="hangup-icon">📵</span>
+              </button>
+            </div>
+
           </div>
 
           <!-- Incoming Applications & Seat Lock Manager -->
@@ -370,23 +438,14 @@
             </div>
           </div>
 
-          <!-- Phone Controls & Mic Input -->
-          <div class="phone-controls">
-            <div class="quick-chips-rail" id="owner-quick-chips"></div>
+          <!-- Transcript Drawer Toggle (For Inspection) -->
+          <details class="transcript-drawer-toggle">
+            <summary>📜 View Employer Call Transcript Logs</summary>
+            <div class="phone-transcript-viewport" id="owner-transcript-stream" style="height: 140px; margin-top: 8px;">
+              <div class="chat-timestamp">Employer Voice Session Logs</div>
+            </div>
+          </details>
 
-            <form class="speech-input-form" id="owner-input-form">
-              <button type="button" class="mic-toggle-btn" id="owner-mic-btn" title="Click to Speak (Web Speech API)">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-                </svg>
-              </button>
-              <input type="text" id="owner-text-input" class="transcript-input" placeholder="Type or speak employer response..." autocomplete="off">
-              <button type="submit" class="send-turn-btn emerald-btn" id="owner-send-btn">
-                Post Turn
-              </button>
-            </form>
-          </div>
         </div>
       </section>
 

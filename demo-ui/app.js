@@ -95,7 +95,10 @@ const state = {
     lastJobId: null,
     isSpeaking: false,
     isListening: false,
-    applicants: []
+    applicants: [],
+    callActive: false,
+    callSeconds: 0,
+    currentAudio: null
   },
   stats: {
     open_jobs: 0,
@@ -110,6 +113,7 @@ const state = {
 };
 
 let callTimerInterval = null;
+let ownerCallTimerInterval = null;
 let ttsPlaybackTimeout = null;
 
 // Real Voice MediaRecorder & Audio Processing Engine (Groq Whisper ASR)
@@ -348,9 +352,10 @@ function renderQuickChips(role) {
 }
 
 function bootstrapSessions() {
-  document.getElementById('worker-session-id').textContent = `sess:${state.worker.sessionId.slice(-6)}`;
-  document.getElementById('owner-session-id').textContent = `sess:${state.owner.sessionId.slice(-6)}`;
-  appendChatBubble('owner', 'system', 'Welcome to DhvaniWork Employer Studio. Which language do you prefer: Hindi, Telugu, Malayalam, or English?');
+  const ws = document.getElementById('worker-session-id');
+  const os = document.getElementById('owner-session-id');
+  if (ws) ws.textContent = `sess:${state.worker.sessionId.slice(-6)}`;
+  if (os) os.textContent = `sess:${state.owner.sessionId.slice(-6)}`;
 }
 
 // ==========================================================================
@@ -544,17 +549,160 @@ function renderWorkerActionSurface(currentState, data = {}) {
   }
 }
 
+// ==========================================================================
+// Real Voice-First Call Management for Employer ("Owner")
+// ==========================================================================
+
+function startOwnerCall() {
+  state.owner.callActive = true;
+  state.owner.callSeconds = 0;
+  synth.playChime('call_connect');
+
+  // Reset to clean session if previous call was completed or not set
+  if (!state.owner.sessionId || state.owner.currentState === 'POSTED_END') {
+    state.owner.sessionId = 'sess_o_' + Math.random().toString(36).substring(2, 9);
+    state.owner.currentState = 'GREETING';
+    state.owner.slots = {};
+  }
+
+  // Switch UI views
+  const dialerView = document.getElementById('owner-dialer-view');
+  const activeView = document.getElementById('owner-active-call-view');
+  if (dialerView) dialerView.classList.add('hidden');
+  if (activeView) activeView.classList.remove('hidden');
+
+  // Status bar update
+  const statusText = document.getElementById('owner-call-status-text');
+  const statusDot = document.getElementById('owner-call-dot');
+  if (statusText) statusText.textContent = 'CALL CONNECTED';
+  if (statusDot) statusDot.className = 'dot-beacon emerald';
+
+  // Active language badge
+  const langBadge = document.getElementById('owner-active-lang-badge');
+  if (langBadge) langBadge.textContent = state.owner.lang.toUpperCase();
+
+  // Session ID display
+  const sessionEl = document.getElementById('owner-session-id');
+  if (sessionEl) sessionEl.textContent = state.owner.sessionId;
+
+  // Render initial state stepper
+  renderStepper('owner', OWNER_STATES, state.owner.currentState);
+
+  // Start call timer
+  const timerEl = document.getElementById('owner-call-timer');
+  if (timerEl) timerEl.textContent = '00:00';
+  clearInterval(ownerCallTimerInterval);
+  ownerCallTimerInterval = setInterval(() => {
+    state.owner.callSeconds += 1;
+    const mins = String(Math.floor(state.owner.callSeconds / 60)).padStart(2, '0');
+    const secs = String(state.owner.callSeconds % 60).padStart(2, '0');
+    if (timerEl) timerEl.textContent = `${mins}:${secs}`;
+  }, 1000);
+
+  // Play greeting
+  const greetings = {
+    'en': 'Welcome to DhvaniWork Employer Studio. Which language do you prefer: English, Hindi, Telugu, or Malayalam?',
+    'hi': 'DhvaniWork Employer Helpline mein aapka swagat hai. Aap kaunsi bhasha mein baat karna chahte hain: Hindi, English, Telugu, ya Malayalam?',
+    'te': 'DhvaniWork Employer Helpline ku swagatham. Meeru ye bhasha lo matladatharu: Telugu, English, Hindi, leda Malayalam?',
+    'ml': 'DhvaniWork Employer Helpline-ilekku swagatham. Ethu bhasha aanu vendathu: Malayalam, English, Hindi, athava Telugu?'
+  };
+  const greeting = greetings[state.owner.lang] || greetings['en'];
+  updateOwnerPromptDisplay(greeting);
+  renderOwnerActionSurface('GREETING');
+  playSpokenVoice(greeting, state.owner.lang, 'owner');
+}
+
+function endOwnerCall() {
+  state.owner.callActive = false;
+  synth.playChime('hangup');
+  clearInterval(ownerCallTimerInterval);
+
+  stopListening('owner', true);
+  if (ttsPlaybackTimeout) {
+    clearTimeout(ttsPlaybackTimeout);
+    ttsPlaybackTimeout = null;
+  }
+
+  if (state.owner.currentAudio) {
+    state.owner.currentAudio.pause();
+    state.owner.currentAudio = null;
+  }
+  if (ownerWave) {
+    ownerWave.setSpeaking(false);
+    ownerWave.setActive(false);
+  }
+
+  // Switch UI views back
+  const dialerView = document.getElementById('owner-dialer-view');
+  const activeView = document.getElementById('owner-active-call-view');
+  if (dialerView) dialerView.classList.remove('hidden');
+  if (activeView) activeView.classList.add('hidden');
+
+  // Status bar reset
+  const statusText = document.getElementById('owner-call-status-text');
+  const statusDot = document.getElementById('owner-call-dot');
+  if (statusText) statusText.textContent = 'CALL IDLE';
+  if (statusDot) statusDot.className = 'dot-beacon emerald';
+
+  showToast('Employer Call Ended', `Call duration: ${state.owner.callSeconds}s. Session state preserved.`, 'emerald', '📵');
+}
+
+function updateOwnerPromptDisplay(text) {
+  const el = document.getElementById('owner-current-prompt');
+  if (el) el.textContent = text;
+}
+
+function renderOwnerActionSurface(currentState, data = {}) {
+  const surface = document.getElementById('owner-action-surface');
+  if (!surface) return;
+  surface.innerHTML = '';
+
+  if (currentState === 'CONFIRM_JOB') {
+    const row = document.createElement('div');
+    row.className = 'choice-grid-row';
+    row.innerHTML = `
+      <button class="choice-btn-confirm" id="btn-owner-choice-yes" style="background: linear-gradient(135deg, #059669, #10B981); width: 100%; padding: 10px; font-weight: 700;">
+        ✓ Confirm & Post (हाँ / Post Job)
+      </button>
+      <button class="choice-btn-decline" id="btn-owner-choice-no" style="width: 100%; padding: 10px; font-weight: 700;">
+        ✕ Cancel (नहीं / Cancel)
+      </button>
+    `;
+    row.querySelector('#btn-owner-choice-yes').addEventListener('click', () => submitTurn('owner', 'Yes'));
+    row.querySelector('#btn-owner-choice-no').addEventListener('click', () => submitTurn('owner', 'No'));
+    surface.appendChild(row);
+  } else {
+    const suggestions = (QUICK_SUGGESTIONS['owner'] && QUICK_SUGGESTIONS['owner'][currentState]) || ['Yes', 'No'];
+    const chipsRow = document.createElement('div');
+    chipsRow.className = 'quick-chips-rail';
+    chipsRow.style.padding = '4px 0';
+
+    suggestions.forEach(text => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip-btn';
+      chip.textContent = text;
+      chip.addEventListener('click', () => submitTurn('owner', text));
+      chipsRow.appendChild(chip);
+    });
+    surface.appendChild(chipsRow);
+  }
+}
+
 // Spoken Voice Audio Engine: Plays Edge-TTS with SpeechSynthesis fallback
-function playSpokenVoice(text, lang = 'en') {
+function playSpokenVoice(text, lang = 'en', role = 'worker') {
   if (!text || !text.trim()) return;
 
   // 1. Mute/pause mic capture immediately so mic does not hear agent output
   stopListening('worker', true);
   stopListening('owner', true);
 
-  state.worker.isSpeaking = true;
-  if (workerWave) workerWave.setSpeaking(true);
-  const waveState = document.getElementById('worker-wave-state');
+  const roleState = state[role];
+  const wave = role === 'worker' ? workerWave : ownerWave;
+  const waveState = document.getElementById(`${role}-wave-state`);
+
+  roleState.isSpeaking = true;
+  if (wave) wave.setSpeaking(true);
   if (waveState) waveState.textContent = `Agent Speaking (${lang.toUpperCase()})...`;
 
   if (ttsPlaybackTimeout) {
@@ -562,32 +710,32 @@ function playSpokenVoice(text, lang = 'en') {
     ttsPlaybackTimeout = null;
   }
 
+  const endState = role === 'worker' ? 'APPLIED_END' : 'POSTED_END';
+
   const onTtsFinished = () => {
-    state.worker.isSpeaking = false;
-    if (workerWave) workerWave.setSpeaking(false);
+    roleState.isSpeaking = false;
+    if (wave) wave.setSpeaking(false);
     if (ttsPlaybackTimeout) {
       clearTimeout(ttsPlaybackTimeout);
       ttsPlaybackTimeout = null;
     }
 
     // Automatically re-enable listening if call is active and conversation is open
-    if (state.worker.callActive && state.worker.currentState !== 'APPLIED_END') {
-      const waveStateEl = document.getElementById('worker-wave-state');
-      if (waveStateEl) waveStateEl.textContent = 'Listening (Speak now)...';
+    if (roleState.callActive && roleState.currentState !== endState) {
+      if (waveState) waveState.textContent = 'Listening (Speak now)...';
       setTimeout(() => {
-        if (state.worker.callActive && !state.worker.isSpeaking) {
-          startListening('worker');
+        if (roleState.callActive && !roleState.isSpeaking) {
+          startListening(role);
         }
       }, 350);
-    } else if (state.worker.currentState === 'APPLIED_END') {
-      const waveStateEl = document.getElementById('worker-wave-state');
-      if (waveStateEl) waveStateEl.textContent = 'Call Completed · SMS Sent';
+    } else if (roleState.currentState === endState) {
+      if (waveState) waveState.textContent = 'Call Completed · SMS Sent';
     }
   };
 
   // Safety fallback timeout: unlock turn-taking after 9s max if audio events fail
   ttsPlaybackTimeout = setTimeout(() => {
-    if (state.worker.isSpeaking) {
+    if (roleState.isSpeaking) {
       console.info('TTS safety timeout reached, unlocking turn-taking.');
       onTtsFinished();
     }
@@ -597,19 +745,18 @@ function playSpokenVoice(text, lang = 'en') {
   const encodedText = encodeURIComponent(text.trim());
   const ttsUrl = `${API_BASE}/voice/tts?text=${encodedText}&lang=${lang}`;
 
-  if (state.worker.currentAudio) {
-    state.worker.currentAudio.pause();
-    state.worker.currentAudio = null;
+  if (roleState.currentAudio) {
+    roleState.currentAudio.pause();
+    roleState.currentAudio = null;
   }
 
   const audio = new Audio(ttsUrl);
-  state.worker.currentAudio = audio;
+  roleState.currentAudio = audio;
 
   audio.onplay = () => {
-    state.worker.isSpeaking = true;
-    if (workerWave) workerWave.setSpeaking(true);
-    const ws = document.getElementById('worker-wave-state');
-    if (ws) ws.textContent = `Agent Speaking (${lang.toUpperCase()})...`;
+    roleState.isSpeaking = true;
+    if (wave) wave.setSpeaking(true);
+    if (waveState) waveState.textContent = `Agent Speaking (${lang.toUpperCase()})...`;
   };
 
   audio.onended = () => {
@@ -618,16 +765,16 @@ function playSpokenVoice(text, lang = 'en') {
 
   audio.onerror = () => {
     console.info('Edge-TTS endpoint fallback -> using window.speechSynthesis');
-    speakTextBrowser(text, lang, onTtsFinished);
+    speakTextBrowser(text, lang, onTtsFinished, role);
   };
 
   audio.play().catch(e => {
     console.info('Audio autoplay prevented, falling back to speech synthesis:', e);
-    speakTextBrowser(text, lang, onTtsFinished);
+    speakTextBrowser(text, lang, onTtsFinished, role);
   });
 }
 
-function speakTextBrowser(text, lang = 'en', onEndCallback = null) {
+function speakTextBrowser(text, lang = 'en', onEndCallback = null, role = 'worker') {
   if (!state.speechSynthEnabled || !('speechSynthesis' in window)) {
     if (onEndCallback) onEndCallback();
     return;
@@ -638,25 +785,24 @@ function speakTextBrowser(text, lang = 'en', onEndCallback = null) {
     const langMap = { 'en': 'en-IN', 'hi': 'hi-IN', 'te': 'te-IN', 'ml': 'ml-IN' };
     utterance.lang = langMap[lang] || 'en-IN';
 
+    const wave = role === 'worker' ? workerWave : ownerWave;
+
     utterance.onstart = () => {
-      state.worker.isSpeaking = true;
-      if (workerWave) workerWave.setSpeaking(true);
-      if (ownerWave) ownerWave.setSpeaking(true);
+      state[role].isSpeaking = true;
+      if (wave) wave.setSpeaking(true);
     };
     utterance.onend = () => {
       if (onEndCallback) onEndCallback();
       else {
-        state.worker.isSpeaking = false;
-        if (workerWave) workerWave.setSpeaking(false);
-        if (ownerWave) ownerWave.setSpeaking(false);
+        state[role].isSpeaking = false;
+        if (wave) wave.setSpeaking(false);
       }
     };
     utterance.onerror = () => {
       if (onEndCallback) onEndCallback();
       else {
-        state.worker.isSpeaking = false;
-        if (workerWave) workerWave.setSpeaking(false);
-        if (ownerWave) ownerWave.setSpeaking(false);
+        state[role].isSpeaking = false;
+        if (wave) wave.setSpeaking(false);
       }
     };
     window.speechSynthesis.speak(utterance);
@@ -714,31 +860,32 @@ async function submitTurn(role, text) {
     roleState.slots = data.slots || {};
 
     // Keep active language badge updated
-    if (role === 'worker') {
-      const langBadge = document.getElementById('worker-active-lang-badge');
-      if (langBadge) langBadge.textContent = roleState.lang.toUpperCase();
-    }
+    const langBadge = document.getElementById(`${role}-active-lang-badge`);
+    if (langBadge) langBadge.textContent = roleState.lang.toUpperCase();
 
     renderStepper(role, role === 'worker' ? WORKER_STATES : OWNER_STATES, data.state);
-    if (role === 'owner') renderQuickChips('owner');
 
     if (role === 'worker') {
       renderWorkerActionSurface(data.state, data);
+    } else {
+      renderOwnerActionSurface(data.state, data);
     }
 
     if (data.reply_text) {
       appendChatBubble(role, 'system', data.reply_text);
       if (role === 'worker') {
         updateWorkerPromptDisplay(data.reply_text);
+      } else {
+        updateOwnerPromptDisplay(data.reply_text);
       }
-      playSpokenVoice(data.reply_text, data.language);
+      playSpokenVoice(data.reply_text, data.language, role);
     }
 
     if (data.event) {
       handleSimEvent(data.event);
     }
 
-    if (waveLabel && !state.worker.isSpeaking) {
+    if (waveLabel && !state[role].isSpeaking) {
       waveLabel.textContent = `State: ${data.state} (Active)`;
     }
   } catch (err) {
@@ -780,8 +927,14 @@ function handleSimEvent(event) {
     showToast('Job Published & Broadcasted', `Job #${event.job_id.slice(0, 8)} posted with ${event.seats_total} open seats in ${event.state}.`, 'emerald', '🏗️');
     state.owner.lastJobId = event.job_id;
     triggerAdminSync();
-  } else if (event.type === 'application_created') {
-    showToast('Worker Application Submitted', `Application received for Job #${event.job_id.slice(0, 8)}. Awaiting owner hire decision.`, 'saffron', '👷');
+  } else if (event.type === 'seat_booked' || event.type === 'application_created') {
+    const isBooked = event.type === 'seat_booked';
+    const title = isBooked ? 'Seat Confirmed & Booked!' : 'Worker Application Submitted';
+    const desc = isBooked
+      ? `Job #${(event.job_id || '').slice(0, 8)} booked! Remaining open seats: ${event.open_seats_remaining ?? 0}.`
+      : `Application received for Job #${(event.job_id || '').slice(0, 8)}. Awaiting owner hire decision.`;
+
+    showToast(title, desc, 'saffron', isBooked ? '✅' : '👷');
     state.worker.lastApplicationId = event.application_id;
 
     const tray = document.getElementById('worker-post-actions');
@@ -792,7 +945,7 @@ function handleSimEvent(event) {
       worker_name: state.worker.slots.name || 'Ramesh Kumar',
       worker_phone: state.worker.phone,
       work_type: state.worker.slots.skill || 'Loading / Construction',
-      status: 'interested'
+      status: event.status || 'hired'
     });
 
     triggerAdminSync();
@@ -1222,25 +1375,42 @@ function addSafeListener(id, event, handler) {
 }
 
 function initEventListeners() {
-  // Start Worker Call button
+  // Start & End Worker Call buttons
   addSafeListener('btn-start-worker-call', 'click', startWorkerCall);
-
-  // End Worker Call button
   addSafeListener('btn-end-worker-call', 'click', endWorkerCall);
 
-  // Replay TTS button
+  // Start & End Owner Call buttons
+  addSafeListener('btn-start-owner-call', 'click', startOwnerCall);
+  addSafeListener('btn-end-owner-call', 'click', endOwnerCall);
+
+  // Replay TTS buttons
   addSafeListener('btn-replay-agent-tts', 'click', () => {
     const el = document.getElementById('worker-current-prompt');
     const text = el ? el.textContent : '';
-    playSpokenVoice(text, state.worker.lang);
+    playSpokenVoice(text, state.worker.lang, 'worker');
   });
 
-  // Language selectors in dialer
-  document.querySelectorAll('.dial-lang-btn').forEach(btn => {
+  addSafeListener('btn-replay-owner-tts', 'click', () => {
+    const el = document.getElementById('owner-current-prompt');
+    const text = el ? el.textContent : '';
+    playSpokenVoice(text, state.owner.lang, 'owner');
+  });
+
+  // Language selectors in dialer (Worker)
+  document.querySelectorAll('.dial-lang-btn:not(.owner-lang-btn)').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.dial-lang-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.dial-lang-btn:not(.owner-lang-btn)').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       state.worker.lang = btn.dataset.lang;
+    });
+  });
+
+  // Language selectors in dialer (Owner)
+  document.querySelectorAll('.dial-lang-btn.owner-lang-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.dial-lang-btn.owner-lang-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.owner.lang = btn.dataset.lang;
     });
   });
 
@@ -1660,10 +1830,10 @@ function setupSpeechRecognition(role) {
         submitTurn(role, val);
       }
     } else {
-      if (state[role].isSpeaking && state.worker.currentAudio) {
-        state.worker.currentAudio.pause();
-        state.worker.currentAudio = null;
-        state.worker.isSpeaking = false;
+      if (state[role].isSpeaking && state[role].currentAudio) {
+        state[role].currentAudio.pause();
+        state[role].currentAudio = null;
+        state[role].isSpeaking = false;
       }
       startListening(role);
     }

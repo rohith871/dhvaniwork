@@ -671,6 +671,50 @@ body {
   box-shadow: 0 0 12px var(--accent-saffron-subtle);
 }
 
+.agent-avatar-ring.emerald-ring {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.25) 0%, rgba(15, 23, 42, 0.95) 100%);
+  border: 2px solid var(--accent-emerald);
+  box-shadow: 0 0 25px var(--accent-emerald-glow);
+}
+
+.dial-lang-btn.owner-lang-btn.active {
+  background: var(--accent-emerald-subtle);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+  box-shadow: 0 0 12px var(--accent-emerald-subtle);
+}
+
+.hd-badge.emerald-hd {
+  color: var(--accent-emerald);
+  border-color: var(--accent-emerald);
+  background: var(--accent-emerald-subtle);
+}
+
+.active-lang-badge.emerald-badge {
+  background: var(--accent-emerald-subtle);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+}
+
+.session-badge.emerald-sess {
+  color: var(--accent-emerald);
+  border-color: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.owner-theme .spoken-prompt-card {
+  border-color: rgba(16, 185, 129, 0.35);
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.1);
+}
+
+.owner-theme .prompt-label {
+  color: var(--accent-emerald);
+}
+
+.owner-theme .call-wave-status {
+  color: var(--accent-emerald);
+}
+
 .dial-action-zone {
   width: 100%;
   display: flex;
