@@ -32,41 +32,29 @@ def call_groq_extract_and_reply(
         return None
 
     system_prompt = (
-        "You are the NLU & Voice Dialogue engine for DhvaniWork, an Indian voice-first "
-        "work platform connecting daily wage workers ('coolies'/shramiks) with local job owners.\n"
-        f"Caller role: {role}. Current conversation state: {state}. Language: {language}.\n"
-        "Your task: Extract the slot value for the current state from the transcript and provide a natural spoken response.\n"
-        "States mapping:\n"
-        "- ASK_NAME: extract full name\n"
-        "- ASK_SKILL: extract skill/work type (e.g. construction, loading, painting, helper)\n"
-        "- ASK_STATE: extract Indian state (e.g. Kerala, Telangana, Bihar)\n"
-        "- ASK_DISTRICT: extract district name\n"
-        "- ASK_AREA: extract locality/town\n"
-        "- ASK_DATE: extract date (e.g. today, tomorrow, or YYYY-MM-DD)\n"
-        "- ASK_TIME: extract start time (e.g. 08:00 AM)\n"
-        "- ASK_WAGE: extract minimum integer wage in rupees\n"
-        "- ASK_WORK_TYPE: extract job description\n"
-        "- ASK_SEATS_TOTAL: extract integer number of worker seats needed\n"
-        "- ASK_FOOD: extract boolean true/false\n"
-        "- ASK_TRANSPORT: extract boolean true/false\n"
-        "- SELECT_JOB: extract integer option number (1, 2, 3)\n"
-        "- CONFIRM_APPLY: extract boolean true/false\n"
-        "- CONFIRM_JOB: extract boolean true/false\n\n"
-        "Respond ONLY with valid JSON in this exact structure:\n"
-        "{\n"
-        '  "extracted_value": <extracted string, integer, or boolean>,\n'
-        '  "detected_language": <"en" | "hi" | "te" | "ml" | null>,\n'
-        '  "natural_reply": <short, natural, spoken sentence in caller language>\n'
-        "}"
+        "You are the NLU engine for DhvaniWork, an Indian voice job platform.\n"
+        f"Role: {role}. State: {state}. Language: {language}.\n"
+        "Extract the slot value for the current state and reply naturally in the caller's language.\n"
+        "States: ASK_NAME=full name, ASK_SKILL=work type, ASK_STATE=Indian state, "
+        "ASK_DISTRICT=district, ASK_AREA=locality, ASK_DATE=date, ASK_TIME=start time HH:MM AM/PM, "
+        "ASK_WAGE=integer rupees, ASK_WORK_TYPE=job description, ASK_SEATS_TOTAL=integer seats, "
+        "ASK_FOOD=bool, ASK_TRANSPORT=bool, SELECT_JOB=integer 1-3, "
+        "CONFIRM_APPLY=bool, CONFIRM_JOB=bool.\n"
+        "Respond ONLY with valid JSON:\n"
+        '{"extracted_value": <string|int|bool>, "detected_language": <"en"|"hi"|"te"|"ml"|null>, '
+        '"natural_reply": <short natural spoken sentence in caller language>}'
     )
 
+    # Pass only relevant filled slots (not the full dict) to keep token count low
+    relevant_keys = {"name", "skill", "state", "district", "area", "work_type", "language"}
+    slim_slots = {k: v for k, v in slots.items() if k in relevant_keys and v}
     user_message = (
         f"Transcript: \"{transcript}\"\n"
-        f"Known slots so far: {json.dumps(slots)}"
+        f"Filled slots: {json.dumps(slim_slots)}"
     )
 
     try:
-        with httpx.Client(timeout=4.0) as client:
+        with httpx.Client(timeout=2.5) as client:
             resp = client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={
@@ -79,7 +67,8 @@ def call_groq_extract_and_reply(
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_message},
                     ],
-                    "temperature": 0.2,
+                    "temperature": 0.1,
+                    "max_tokens": 256,
                     "response_format": {"type": "json_object"},
                 },
             )
@@ -156,7 +145,7 @@ def transcribe_audio_groq(
     }
 
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(timeout=7.0) as client:
             resp = client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {settings.groq_api_key}"},

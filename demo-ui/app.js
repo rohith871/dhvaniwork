@@ -727,19 +727,19 @@ function playSpokenVoice(text, lang = 'en', role = 'worker') {
         if (roleState.callActive && !roleState.isSpeaking) {
           startListening(role);
         }
-      }, 350);
+      }, 200);
     } else if (roleState.currentState === endState) {
       if (waveState) waveState.textContent = 'Call Completed · SMS Sent';
     }
   };
 
-  // Safety fallback timeout: unlock turn-taking after 9s max if audio events fail
+  // Safety fallback timeout: unlock turn-taking after 6s max if audio events fail
   ttsPlaybackTimeout = setTimeout(() => {
     if (roleState.isSpeaking) {
       console.info('TTS safety timeout reached, unlocking turn-taking.');
       onTtsFinished();
     }
-  }, 9000);
+  }, 6000);
 
   // 1. Backend Edge-TTS neural audio endpoint
   const encodedText = encodeURIComponent(text.trim());
@@ -1571,14 +1571,14 @@ async function startListening(role) {
           }
           if (waveState) waveState.textContent = 'Voice detected... (Listening)';
         } else if (hasSpoken && rms < 0.015) {
-          // Automatic silence detection: ~1.2s silence after speech stops recording automatically
+          // Automatic silence detection: ~900ms silence after speech stops recording automatically
           if (!silenceTimeout) {
             silenceTimeout = setTimeout(() => {
               if (state[role].isListening) {
-                console.info('VAD silence detected (~1.2s). Finalizing voice turn...');
+                console.info('VAD silence detected (~900ms). Finalizing voice turn...');
                 stopListening(role, false);
               }
-            }, 1200);
+            }, 900);
           }
         }
       }, 100);
@@ -1626,7 +1626,7 @@ async function startListening(role) {
       }
     };
 
-    activeRecorder.start(250);
+    activeRecorder.start(100);
   } catch (err) {
     console.warn(`MediaRecorder unavailable (${err.message}). Starting Web Speech API fallback.`);
     startWebSpeechFallback(role);
