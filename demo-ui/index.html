@@ -1,552 +1,417 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DhvaniWork — Voice-First Operational Work & Fintech Engine</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DhvaniWork</title>
+<link href="https://fonts.googleapis.com/css2?family=Lobster+Two:ital,wght@1,700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#080b1a;--blue:#324dc4;--screen:#6586c5;--red:#e2523c;--ledger:#10153a;--pop:#171c45}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:Inter,system-ui,sans-serif;color:#0d0d0d}
+.wrap{--cw:min(92vw,1240px);--W:clamp(150px,calc(var(--cw)*.135),230px);width:var(--cw);margin:0 auto;padding:clamp(14px,2.4vw,32px) 0 60px}
+
+/* header + cards */
+.top{position:relative;display:flex;align-items:center;gap:calc(var(--cw)*.018);background:var(--blue);border-radius:calc(var(--cw)*.04);padding:calc(var(--cw)*.031) calc(var(--cw)*.027)}
+.logo{font-family:'Lobster Two',Pacifico,cursive;font-style:italic;font-weight:700;color:#fff;font-size:calc(var(--cw)*.031);white-space:nowrap}
+.cards{display:flex;gap:calc(var(--cw)*.014)}
+.card{width:calc(var(--cw)*.106);aspect-ratio:103/120;border:0;border-radius:calc(var(--cw)*.012);background:rgba(255,255,255,.2);color:#fff;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(var(--cw)*.0105) calc(var(--cw)*.004) calc(var(--cw)*.0095);transition:background .2s,transform .2s}
+.card:hover{background:rgba(255,255,255,.3);transform:translateY(-2px)}
+.card.on{background:rgba(255,255,255,.34)}
+.card small{font-size:calc(var(--cw)*.0105);opacity:.92}
+.card b{font-size:calc(var(--cw)*.03);line-height:1;font-weight:700}
+.card i{font-style:normal;font-size:calc(var(--cw)*.0125);color:#e4e4e4;transition:transform .25s}
+.card.on i{transform:rotate(180deg)}
+.dot{margin-left:auto;width:9px;height:9px;border-radius:50%;background:#e0332a;transition:background .3s}.dot.ok{background:#37d67a}
+.pop{position:absolute;z-index:30;width:calc(var(--cw)*.315);min-width:270px;height:calc(var(--cw)*.33);min-height:280px;max-height:80vh;background:var(--pop);overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.28);animation:pin .25s cubic-bezier(.2,.8,.2,1)}
+.pop[hidden]{display:none}
+.pc{height:100%;overflow:auto;padding:16px 16px 14px}
+.pop h4{margin:4px 44px 10px 0;font-size:14px}
+.pop .x{position:absolute;top:12px;right:12px;width:34px;height:34px;background:#e0332a;color:#fff;border:0;font:700 15px Inter;cursor:pointer;transition:filter .15s}.pop .x:hover{filter:brightness(1.12)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #b9b9b9;font-size:12.5px;animation:rise .3s both}
+.empty{font-size:12.5px;color:#555;padding:8px 0}
+@keyframes pin{from{opacity:0;transform:translateY(-8px) scale(.97)}}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}}
+
+/* stage + phones (everything inside a phone is in em, so it scales as one piece) */
+.stage{display:flex;margin-top:calc(var(--cw)*.012)}
+.col{width:45%;display:flex;flex-direction:column;align-items:center}
+.col.w{margin-left:5%}
+.col h2{margin:calc(var(--cw)*.02) 0 calc(var(--cw)*.026);font-size:calc(var(--cw)*.0215);font-weight:700}
+.pw{position:relative;z-index:0}
+.phone{position:relative;width:20em;height:43.6em;font-size:calc(var(--W)/20);background:#0a0a0a;border-radius:2.5em;padding:.6em}
+.phone::before{content:'';position:absolute;right:-.3em;top:10em;width:.4em;height:4.6em;background:#0a0a0a;border-radius:0 .3em .3em 0}
+.phone::after{content:'';position:absolute;left:6%;right:6%;bottom:-1.3em;height:1.9em;background:radial-gradient(ellipse at center,rgba(0,0,0,.55),transparent 70%);filter:blur(3px);z-index:-1}
+.screen{position:relative;width:100%;height:100%;border-radius:2em;background:var(--screen);overflow:hidden}
+.notch{position:absolute;top:0;left:50%;width:3.6em;height:1.1em;margin-left:-1.8em;background:#0a0a0a;border-radius:0 0 1em 1em;z-index:3}
+.idle,.incall{position:absolute;inset:0;transition:opacity .35s,transform .35s}
+.screen[data-mode=call] .idle{opacity:0;transform:scale(.95);pointer-events:none}
+.screen:not([data-mode=call]) .incall{opacity:0;transform:scale(1.05);pointer-events:none}
+.idle>*,.incall>*{position:absolute}
+.av{width:6em;height:6em;left:50%;margin-left:-3em;top:3.6em;border-radius:50%;background:#dcdfe8;display:grid;place-items:center}
+.nm{left:0;right:0;text-align:center;color:#fff;font-weight:700;font-size:1.3em}
+.mic{font-size:inherit;width:12.4em;height:12.4em;left:50%;margin-left:-6.2em;border:0;border-radius:50%;background:var(--red);cursor:pointer;display:grid;place-items:center;transition:transform .2s;animation:ring 2.6s infinite}
+.mic:hover{transform:scale(1.05)}.mic:active{transform:scale(.97)}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(226,82,60,.45)}70%,100%{box-shadow:0 0 0 1.5em rgba(226,82,60,0)}}
+.tap{left:0;right:0;text-align:center;font:700 1.05em/1.35 'JetBrains Mono',monospace;color:#0b1530}
+.msg{font-size:inherit;left:1.2em;width:16.4em;height:2.8em;border:0;border-radius:1.4em;background:rgba(255,255,255,.28);color:#fff;text-align:center;font-family:'JetBrains Mono',monospace;font-weight:700;outline:0;transition:background .2s}
+.msg:focus{background:rgba(255,255,255,.4)}.msg::placeholder{color:#eaf0ff}
+.wv{width:8.6em;height:8.6em;left:50%;margin-left:-4.3em;top:2.7em;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;gap:.24em;transition:box-shadow .3s}
+.wv i{width:.34em;height:var(--h);background:#4a9bf0;border-radius:.2em;transform:scaleY(.3);transition:transform .3s}
+.screen.wave .wv i{animation:bar .85s ease-in-out infinite;animation-delay:calc(var(--n)*-.11s)}
+.screen.listen .wv{animation:halo 1.4s infinite}
+@keyframes bar{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+@keyframes halo{0%{box-shadow:0 0 0 0 rgba(255,255,255,.5)}100%{box-shadow:0 0 0 1.2em rgba(255,255,255,0)}}
+.keys{top:19.05em;left:4.45em;display:grid;grid-template-columns:repeat(3,2.7em);gap:1.1em .9em}
+.keys button{font-size:inherit;width:2.7em;height:2.7em;border:0;border-radius:50%;background:#dcdcdc;font-family:Inter;font-weight:700;color:#111;cursor:pointer;transition:transform .12s,background .12s}
+.keys button:hover{background:#fff}.keys button:active{transform:scale(.88);background:#c4c9d6}.keys .z{grid-column:2}
+.cmpl{left:0;right:0;top:33.5em;text-align:center;color:#eef2ff;font:600 .68em Inter,sans-serif;opacity:.92}
+.hang{font-size:inherit;width:3.2em;height:3.2em;left:50%;margin-left:-1.6em;top:35em;border-radius:50%;border:.12em solid #c9362a;background:#f0695b;cursor:pointer;display:grid;place-items:center;transition:transform .15s}
+.hang:hover{transform:scale(1.08)}.hang:active{transform:scale(.92)}
+
+/* SMS box beside the employer phone */
+.side{position:absolute;left:calc(100% + var(--cw)*.044);top:0;width:calc(var(--cw)*.152);height:calc(2.18*var(--W)*.96);background:#dcdcdc;overflow:auto;opacity:0;transform:translateX(-16px);pointer-events:none;transition:opacity .4s,transform .4s}
+.side.show{opacity:1;transform:none;pointer-events:auto}
+.sh{position:sticky;top:0;z-index:2;background:#fff;display:flex;align-items:center;gap:calc(var(--cw)*.006);padding:calc(var(--cw)*.0045) calc(var(--cw)*.006);font-weight:700;font-size:calc(var(--cw)*.0085)}
+.sh span{width:calc(var(--cw)*.014);height:calc(var(--cw)*.014);border-radius:50%;background:#cfd3de}
+.sb{padding:calc(var(--cw)*.004);display:flex;flex-direction:column;gap:calc(var(--cw)*.004)}
+.bub{background:#fff;border-radius:3px;padding:calc(var(--cw)*.007);font-size:calc(var(--cw)*.0092);line-height:1.4}
+.bub.ph{min-height:calc(var(--cw)*.064);color:#999}
+.bub.new{animation:rise .45s both}.bub small{display:block;color:#888;margin-top:4px;font-size:.85em}
+
+/* ledger */
+.ledger{margin-top:calc(var(--cw)*.03);background:var(--ledger);border-radius:calc(var(--cw)*.025);padding:calc(var(--cw)*.018) calc(var(--cw)*.014) calc(var(--cw)*.02);min-height:calc(var(--cw)*.56)}
+.ledger h3{margin:0;padding:0 calc(var(--cw)*.012) calc(var(--cw)*.008);font-size:calc(var(--cw)*.0185)}
+.ledger hr{border:0;border-top:1px solid #1d2a44;margin:0 0 calc(var(--cw)*.014)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 calc(var(--cw)*.006) 14px}
+.tab{border:0;border-radius:99px;padding:8px 16px;background:rgba(255,255,255,.35);cursor:pointer;font:600 12.5px Inter;transition:background .2s,color .2s}.tab:hover{background:rgba(255,255,255,.55)}.tab.on{background:var(--blue);color:#fff}
+.tw{overflow-x:auto;margin:0 calc(var(--cw)*.006);animation:rise .3s both}
+table{width:100%;border-collapse:collapse;font-size:13.5px;background:rgba(255,255,255,.35);border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12px;padding:10px 14px;background:rgba(255,255,255,.35)}
+td{padding:10px 14px;border-top:1px solid rgba(0,0,0,.12);vertical-align:middle}
+tbody tr{animation:rise .3s both;transition:background .2s}tbody tr:hover{background:rgba(255,255,255,.3)}
+.b{border:0;border-radius:7px;padding:6px 11px;font:600 11.5px Inter;cursor:pointer;margin:0 4px 3px 0;background:var(--blue);color:#fff;transition:transform .12s,filter .15s}.b:hover{filter:brightness(1.1)}.b:active{transform:scale(.94)}.b.r{background:#d02c24}.b.g{background:#1d8a5b}
+select{font:12px Inter;padding:5px;border-radius:7px;border:1px solid #8c97b3;background:#fff}
+.pill{background:#fff;border-radius:99px;padding:3px 10px;font-size:11.5px;font-weight:600}
+.live{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
+.lp{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.5);border-radius:99px;padding:5px 13px;font-size:12px;font-weight:600;margin:0 8px 12px 0}
+.lp i{width:8px;height:8px;border-radius:50%;background:#8a93aa}.lp i.on{background:#1fbf6b;animation:halo2 1.6s infinite}
+@keyframes halo2{0%{box-shadow:0 0 0 0 rgba(31,191,107,.5)}100%{box-shadow:0 0 0 7px rgba(31,191,107,0)}}
+.log{height:340px;overflow:auto;background:rgba(255,255,255,.3);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.ln{max-width:82%;background:#fff;border-radius:10px;padding:8px 11px;font-size:13px;line-height:1.4;animation:rise .3s both}
+.ln small{display:block;font-size:10.5px;color:#6b7390;margin-bottom:2px;font-weight:600}
+.ln.user{align-self:flex-end;background:var(--blue);color:#fff}.ln.user small{color:#cdd6ff}
+.tcs{display:flex;flex-direction:column;gap:10px}
+.tc{background:#fff;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.45;border-left:5px solid #9aa3b8;animation:rise .35s both}
+.tc.t-phone_verified{border-color:#f59e0b}.tc.t-business_verified{border-color:#10b981}.tc.t-trusted{border-color:#047857}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips span{background:#eef0f5;border-radius:99px;padding:2px 9px;font-size:11px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#111;color:#fff;padding:10px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:60;max-width:90vw}
+#toast.on{opacity:1;transform:translateX(-50%)}
+@media(max-width:900px){.wrap{--W:200px}.stage{flex-direction:column;align-items:center;gap:30px}.col{width:100%;margin:0!important}.side{position:static;margin-top:28px;width:min(320px,88vw);height:240px}.live{grid-template-columns:1fr}.pop{min-width:0;width:min(310px,88vw)}}
+
+/* ===== dark skin: layout untouched, phones + SMS box stay light ===== */
+html{color-scheme:dark}
+body{color:#e8ecff;min-height:100vh;background:
+ radial-gradient(900px 520px at 12% -8%,rgba(50,77,196,.55),transparent 62%),
+ radial-gradient(800px 480px at 98% 38%,rgba(120,60,200,.28),transparent 60%),
+ radial-gradient(700px 420px at 40% 105%,rgba(226,82,60,.14),transparent 60%),#080b1a}
+::selection{background:#324dc4;color:#fff}
+*{scrollbar-width:thin;scrollbar-color:#3a4590 transparent}
+:focus-visible{outline:2px solid #8fb0ff;outline-offset:2px}
+.top{background:linear-gradient(135deg,#3a57d8 0%,#2639a5 55%,#1b2878 100%);box-shadow:0 24px 70px rgba(50,77,196,.4),inset 0 1px 0 rgba(255,255,255,.22)}
+.logo{text-shadow:0 2px 18px rgba(255,255,255,.35)}
+.card{background:rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 8px 20px rgba(8,12,50,.35);backdrop-filter:blur(6px)}
+.card:hover{background:rgba(255,255,255,.26);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 12px 28px rgba(8,12,50,.5)}
+.card.on{background:rgba(255,255,255,.34)}
+.dot{box-shadow:0 0 0 4px rgba(224,51,42,.2)}.dot.ok{box-shadow:0 0 0 4px rgba(55,214,122,.22),0 0 14px #37d67a}
+.pop{color:#e8ecff;border:1px solid #2c3578;border-radius:0 0 14px 14px;box-shadow:0 26px 60px rgba(0,0,0,.65)}
+.pop h4{color:#fff;font-size:15px}.row{border-color:#2b3470}.empty{color:#8e9bd6}
+.col h2{color:#dfe5ff;letter-spacing:.06em}
+.phone{box-shadow:0 0 0 1.5px #2a3064,0 30px 70px rgba(0,0,0,.6),0 0 90px rgba(80,110,230,.22)}
+.side{box-shadow:0 20px 50px rgba(0,0,0,.55);border-radius:14px}
+.ledger{background:linear-gradient(180deg,#141a44,#0e1233);border:1px solid #262f6a;box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06)}
+.ledger h3{color:#fff;letter-spacing:.01em}.ledger hr{border-color:#2d3770}
+.tab{background:#1c2354;color:#b9c3f5}.tab:hover{background:#28326f;color:#fff}
+.tab.on{background:linear-gradient(135deg,#4562e8,#324dc4);color:#fff;box-shadow:0 6px 18px rgba(50,77,196,.5)}
+table{background:#141a44;color:#e8ecff;border:1px solid #262f6a}
+th{background:#1c2354;color:#aab4e6;font-weight:600}
+td{border-color:#262f6a}tbody tr:hover{background:#1c2459}
+.pill{background:#2a3470;color:#e4e9ff}
+select{background:#1c2354;color:#e8ecff;border-color:#3a4590}
+.b{box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.lp{background:#1c2354;color:#dfe5ff}
+.log{background:#0b0f2c;border:1px solid #232b5c}
+.ln{background:#1c2354;color:#e8ecff}.ln small{color:#8e9bd6}.ln.user{background:#324dc4;color:#fff}.ln.user small{color:#d3dbff}
+.tc{background:#1a2150;color:#e8ecff}.chips span{background:#2a3470;color:#dfe5ff}
+#toast{background:#e8ecff;color:#0b1030;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
-  <!-- Ambient Gradient Background Lights -->
-  <div class="ambient-glow glow-saffron"></div>
-  <div class="ambient-glow glow-emerald"></div>
-  <div class="ambient-glow glow-cyan"></div>
-
-  <!-- Main App Shell -->
-  <div class="app-shell">
-
-    <!-- 1. Top Command Bar -->
-    <header class="command-bar">
-      <div class="brand-zone">
-        <div class="brand-logo">
-          <div class="logo-icon">
-            <span class="sound-wave"></span>
-            <span class="sound-wave"></span>
-            <span class="sound-wave"></span>
-            <span class="sound-wave"></span>
-          </div>
-          <div class="brand-text">
-            <div class="brand-title">DhvaniWork <span class="tag-bhasha">ध्वनि / भाषा</span></div>
-            <div class="brand-subtitle">Voice-First Work-Tech & Fintech Engine (Groq + Edge-TTS)</div>
-          </div>
-        </div>
-
-        <div class="backend-status-pill" id="backend-status-pill">
-          <span class="status-dot pulse-green" id="health-dot"></span>
-          <span class="status-label" id="health-text">FastAPI: Connecting...</span>
-          <span class="ping-time" id="health-ping">--ms</span>
-        </div>
-      </div>
-
-      <!-- Live KPI Judge Metrics -->
-      <div class="kpi-zone">
-        <div class="kpi-card" data-stat="open_jobs">
-          <div class="kpi-label">Open Jobs</div>
-          <div class="kpi-value-row">
-            <span class="kpi-num" id="kpi-open-jobs">0</span>
-            <span class="kpi-icon saffron">💼</span>
-          </div>
-          <div class="kpi-sub">Active in DB</div>
-        </div>
-
-        <div class="kpi-card" data-stat="seats_filled">
-          <div class="kpi-label">Seats Filled</div>
-          <div class="kpi-value-row">
-            <span class="kpi-num" id="kpi-seats-filled">0</span>
-            <span class="kpi-icon emerald">🪑</span>
-          </div>
-          <div class="kpi-sub" id="kpi-seats-sub">0 total seats</div>
-        </div>
-
-        <div class="kpi-card" data-stat="hired_matches">
-          <div class="kpi-label">Hired Matches</div>
-          <div class="kpi-value-row">
-            <span class="kpi-num" id="kpi-hired-matches">0</span>
-            <span class="kpi-icon teal">🤝</span>
-          </div>
-          <div class="kpi-sub">Verified contracts</div>
-        </div>
-
-        <div class="kpi-card" data-stat="confirmed_payments">
-          <div class="kpi-label">Confirmed UPI</div>
-          <div class="kpi-value-row">
-            <span class="kpi-num" id="kpi-confirmed-payments">0</span>
-            <span class="kpi-icon green">₹</span>
-          </div>
-          <div class="kpi-sub">Dual-auth verified</div>
-        </div>
-
-        <div class="kpi-card" data-stat="open_disputes">
-          <div class="kpi-label">Open Disputes</div>
-          <div class="kpi-value-row">
-            <span class="kpi-num" id="kpi-open-disputes">0</span>
-            <span class="kpi-icon crimson">⚠️</span>
-          </div>
-          <div class="kpi-sub" id="dispute-sub">0 escalated</div>
-        </div>
-      </div>
-
-
-    </header>
-
-    <!-- 2. Dual Phone Simulators (Split Screen) -->
-    <main class="simulators-grid">
-
-      <!-- LEFT: Worker ("Shramik") Phone Simulator (Real Call Mode) -->
-      <section class="phone-wrapper worker-theme">
-        <div class="phone-mockup" id="worker-phone-mockup">
-          <!-- Phone Speaker Notch -->
-          <div class="phone-notch">
-            <div class="camera-lens"></div>
-            <div class="speaker-grill"></div>
-          </div>
-
-          <!-- Top Status Bar inside phone -->
-          <div class="phone-status-bar">
-            <span class="status-time" id="worker-clock">10:45 AM</span>
-            <span class="role-badge worker-badge" id="worker-call-status-pill">
-              <span class="dot-beacon saffron" id="worker-call-dot"></span>
-              <span id="worker-call-status-text">CALL IDLE</span>
-            </span>
-            <div class="phone-signals">
-              <span class="sig-5g" id="worker-signal-tag">5G VoNR</span>
-              <span class="sig-bars">●●●●</span>
-            </div>
-          </div>
-
-          <!-- VIEW A: DIALER SCREEN (When Call is Inactive) -->
-          <div class="phone-dialer-screen" id="worker-dialer-view">
-            <div class="agent-contact-card">
-              <div class="agent-avatar-ring">
-                <span class="agent-avatar-icon">🎙️</span>
-              </div>
-              <div class="agent-contact-title">DhvaniWork IVR Agent</div>
-              <div class="agent-contact-num">1800-DHVANI (Toll Free)</div>
-              <div class="agent-contact-sub">Voice AI Job Matching & Local Seat Guard</div>
-            </div>
-
-            <!-- Caller Profile Info -->
-            <div class="caller-profile-card">
-              <div class="profile-label">CALLER (SHRAMIK / श्रमिक):</div>
-              <div class="profile-row">
-                <span class="profile-name">Ramesh Kumar</span>
-                <span class="profile-phone">+91 <input type="text" id="worker-phone" class="phone-input" value="9876543210" maxlength="15"></span>
-              </div>
-            </div>
-
-            <!-- Language Selection before calling -->
-            <div class="dialer-lang-box">
-              <div class="dialer-box-title">Select Call Language / भाषा चुनें:</div>
-              <div class="dialer-lang-grid">
-                <button class="dial-lang-btn" data-lang="en">English <small>EN</small></button>
-                <button class="dial-lang-btn" data-lang="hi">हिंदी <small>Hindi</small></button>
-                <button class="dial-lang-btn" data-lang="te">తెలుగు <small>Telugu</small></button>
-                <button class="dial-lang-btn active" data-lang="ml">മലയാളം <small>Malayalam</small></button>
-              </div>
-            </div>
-
-            <!-- Big Glowing Call Button -->
-            <div class="dial-action-zone">
-              <button class="big-call-btn pulse-glow" id="btn-start-worker-call">
-                <span class="call-icon">📞</span>
-                <span class="call-label">Call Agent / फोन लगाएं</span>
-              </button>
-              <div class="call-hint">Free toll-free call • Zero data charges • AI Bhasha Engine</div>
-            </div>
-          </div>
-
-          <!-- VIEW B: ACTIVE CALL SCREEN (Minimal, Voice-First, No Clutter) -->
-          <div class="phone-active-call-screen hidden" id="worker-active-call-view">
-
-            <!-- Active Call Header with Timer -->
-            <div class="active-call-header">
-              <div class="active-call-left">
-                <div class="active-caller-name">DhvaniWork Voice Agent</div>
-                <div class="active-call-timer" id="worker-call-timer">00:00</div>
-              </div>
-              <div class="active-call-right">
-                <span class="hd-badge">HD AUDIO</span>
-                <span class="active-lang-badge" id="worker-active-lang-badge">ML</span>
-              </div>
-            </div>
-
-            <!-- State Machine Rail (Compact) -->
-            <div class="compact-stepper-box">
-              <div class="compact-stepper-top">
-                <span class="stepper-state-title">State: <strong id="worker-state-pill">GREETING</strong></span>
-                <span class="session-badge" id="worker-session-id">sess:active</span>
-              </div>
-              <div class="stepper-rail" id="worker-stepper-rail"></div>
-            </div>
-
-            <!-- Central Voice Equalizer & Waveform -->
-            <div class="call-waveform-box">
-              <canvas id="worker-waveform" width="340" height="54"></canvas>
-              <div class="call-wave-status" id="worker-wave-state">Agent Speaking...</div>
-            </div>
-
-            <!-- Live Spoken Prompt Display (What Caller Hears Now) -->
-            <div class="spoken-prompt-card">
-              <div class="prompt-header">
-                <span class="prompt-icon">🔊</span>
-                <span class="prompt-label">Agent Voice Output (Spoken via Edge-TTS):</span>
-                <button class="replay-btn" id="btn-replay-agent-tts" title="Replay Spoken Audio">
-                  ▶ Replay
-                </button>
-              </div>
-              <div class="prompt-text" id="worker-current-prompt">
-                Connecting to DhvaniWork Voice Helpline...
-              </div>
-            </div>
-
-            <!-- Contextual Tactile Action Surface (Choice Triggers) -->
-            <div class="call-action-surface" id="worker-action-surface">
-              <!-- Dynamically populated choices (Top-K cards, Yes/No, or quick chips) -->
-            </div>
-
-            <!-- Audio & Speech Input Bar (Hands-free mic + quick speak) -->
-            <div class="call-input-bar">
-              <button type="button" class="mic-toggle-btn active-call-mic" id="worker-mic-btn" title="Speak to Agent">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-                </svg>
-              </button>
-
-              <form class="speech-input-form" id="worker-input-form" style="flex: 1;">
-                <input type="text" id="worker-text-input" class="transcript-input call-text-input" placeholder="Speak into mic or type answer..." autocomplete="off">
-                <button type="submit" class="send-turn-btn saffron-btn" id="worker-send-btn">
-                  Say
-                </button>
-              </form>
-
-              <!-- Red Hang-Up / End Call Button -->
-              <button type="button" class="hangup-btn" id="btn-end-worker-call" title="End Call">
-                <span class="hangup-icon">📵</span>
-              </button>
-            </div>
-
-            <!-- Post-Hire Quick Actions Tray (Shows when contract exists) -->
-            <div class="post-action-tray hidden" id="worker-post-actions">
-              <div class="tray-title">Active Contract One-Tap Actions:</div>
-              <div class="tray-buttons">
-                <button class="action-btn btn-attend-action" id="btn-worker-attendance">
-                  📍 Voice Attendance Check-In
-                </button>
-                <button class="action-btn btn-pay-confirm" id="btn-worker-pay-confirm">
-                  💳 Confirm UPI Settlement Received
-                </button>
-              </div>
-            </div>
-
-          </div>
-
-          <!-- Transcript Drawer Toggle (For Inspection) -->
-          <details class="transcript-drawer-toggle">
-            <summary>📜 View Call Transcript Logs</summary>
-            <div class="phone-transcript-viewport" id="worker-transcript-stream" style="height: 140px; margin-top: 8px;">
-              <div class="chat-timestamp">Voice Session Logs</div>
-            </div>
-          </details>
-
-        </div>
-      </section>
-
-      <!-- RIGHT: Owner ("Employer") Phone Simulator (Real Call Mode) -->
-      <section class="phone-wrapper owner-theme">
-        <div class="phone-mockup" id="owner-phone-mockup">
-          <!-- Phone Speaker Notch -->
-          <div class="phone-notch">
-            <div class="camera-lens"></div>
-            <div class="speaker-grill"></div>
-          </div>
-
-          <!-- Top Status Bar inside phone -->
-          <div class="phone-status-bar">
-            <span class="status-time" id="owner-clock">10:45 AM</span>
-            <span class="role-badge owner-badge" id="owner-call-status-pill">
-              <span class="dot-beacon emerald" id="owner-call-dot"></span>
-              <span id="owner-call-status-text">CALL IDLE</span>
-            </span>
-            <div class="phone-signals">
-              <span class="sig-5g" id="owner-signal-tag">5G VoNR</span>
-              <span class="sig-bars">●●●●</span>
-            </div>
-          </div>
-
-          <!-- VIEW A: DIALER SCREEN (When Call is Inactive) -->
-          <div class="phone-dialer-screen" id="owner-dialer-view">
-            <div class="agent-contact-card">
-              <div class="agent-avatar-ring emerald-ring">
-                <span class="agent-avatar-icon">🏗️</span>
-              </div>
-              <div class="agent-contact-title">DhvaniWork Employer Helpline</div>
-              <div class="agent-contact-num">1800-ROZGAR (Toll Free)</div>
-              <div class="agent-contact-sub">Voice AI Job Posting & Verified Seat Lock</div>
-            </div>
-
-            <!-- Caller Profile Info -->
-            <div class="caller-profile-card">
-              <div class="profile-label">EMPLOYER (RECRUITER / नियोक्ता):</div>
-              <div class="profile-row">
-                <span class="profile-name">Kochi Buildcon Ltd.</span>
-                <span class="profile-phone">+91 <input type="text" id="owner-phone" class="phone-input" value="9123456780" maxlength="15"></span>
-              </div>
-            </div>
-
-            <!-- Language Selection before calling -->
-            <div class="dialer-lang-box">
-              <div class="dialer-box-title">Select Call Language / भाषा चुनें:</div>
-              <div class="dialer-lang-grid">
-                <button class="dial-lang-btn owner-lang-btn active" data-lang="en">English <small>EN</small></button>
-                <button class="dial-lang-btn owner-lang-btn" data-lang="hi">हिंदी <small>Hindi</small></button>
-                <button class="dial-lang-btn owner-lang-btn" data-lang="te">తెలుగు <small>Telugu</small></button>
-                <button class="dial-lang-btn owner-lang-btn" data-lang="ml">മലയാളം <small>Malayalam</small></button>
-              </div>
-            </div>
-
-            <!-- Big Glowing Call Button -->
-            <div class="dial-action-zone">
-              <button class="big-call-btn pulse-glow" id="btn-start-owner-call">
-                <span class="call-icon">📞</span>
-                <span class="call-label">Call Agent / जॉब पोस्ट करें</span>
-              </button>
-              <div class="call-hint">Instant Voice Job Posting • Zero Commission • AI Local Match</div>
-            </div>
-          </div>
-
-          <!-- VIEW B: ACTIVE CALL SCREEN (Minimal, Voice-First, No Clutter) -->
-          <div class="phone-active-call-screen hidden" id="owner-active-call-view">
-
-            <!-- Active Call Header with Timer -->
-            <div class="active-call-header">
-              <div class="active-call-left">
-                <div class="active-caller-name">DhvaniWork Voice Agent</div>
-                <div class="active-call-timer" id="owner-call-timer">00:00</div>
-              </div>
-              <div class="active-call-right">
-                <span class="hd-badge emerald-hd">HD AUDIO</span>
-                <span class="active-lang-badge emerald-badge" id="owner-active-lang-badge">EN</span>
-              </div>
-            </div>
-
-            <!-- State Machine Rail (Compact) -->
-            <div class="compact-stepper-box">
-              <div class="compact-stepper-top">
-                <span class="stepper-state-title">State: <strong id="owner-state-pill" style="color: var(--accent-emerald);">GREETING</strong></span>
-                <span class="session-badge emerald-sess" id="owner-session-id">sess:active</span>
-              </div>
-              <div class="stepper-rail" id="owner-stepper-rail"></div>
-            </div>
-
-            <!-- Central Voice Equalizer & Waveform -->
-            <div class="call-waveform-box">
-              <canvas id="owner-waveform" width="340" height="54"></canvas>
-              <div class="call-wave-status" id="owner-wave-state">Agent Speaking...</div>
-            </div>
-
-            <!-- Live Spoken Prompt Display (What Employer Hears Now) -->
-            <div class="spoken-prompt-card">
-              <div class="prompt-header">
-                <span class="prompt-icon">🔊</span>
-                <span class="prompt-label">Agent Voice Output (Spoken via Edge-TTS):</span>
-                <button class="replay-btn" id="btn-replay-owner-tts" title="Replay Spoken Audio">
-                  ▶ Replay
-                </button>
-              </div>
-              <div class="prompt-text" id="owner-current-prompt">
-                Connecting to DhvaniWork Employer Helpline...
-              </div>
-            </div>
-
-            <!-- Contextual Tactile Action Surface (Choice Triggers) -->
-            <div class="call-action-surface" id="owner-action-surface">
-              <!-- Dynamically populated choices (Quick chips, Yes/No, or Work Types) -->
-            </div>
-
-            <!-- Audio & Speech Input Bar (Hands-free mic + quick speak) -->
-            <div class="call-input-bar">
-              <button type="button" class="mic-toggle-btn active-call-mic" id="owner-mic-btn" title="Speak to Agent">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-                </svg>
-              </button>
-
-              <form class="speech-input-form" id="owner-input-form" style="flex: 1;">
-                <input type="text" id="owner-text-input" class="transcript-input call-text-input" placeholder="Speak into mic or type answer..." autocomplete="off">
-                <button type="submit" class="send-turn-btn emerald-btn" id="owner-send-btn">
-                  Say
-                </button>
-              </form>
-
-              <!-- Red Hang-Up / End Call Button -->
-              <button type="button" class="hangup-btn" id="btn-end-owner-call" title="End Call">
-                <span class="hangup-icon">📵</span>
-              </button>
-            </div>
-
-          </div>
-
-          <!-- Incoming Applications & Seat Lock Manager -->
-          <div class="applicants-container" id="owner-applicants-container">
-            <div class="applicants-header">
-              <span class="badge-applicants">INCOMING APPLICANTS</span>
-              <span class="seats-counter-badge" id="owner-seats-badge">Seats: 0/0 Filled</span>
-            </div>
-            <div class="applicants-list" id="owner-applicants-list">
-              <div class="applicant-placeholder">Applications received from Shramiks appear here with 1-tap Hire & Seat-Lock.</div>
-            </div>
-          </div>
-
-          <!-- Owner Post-Hire Action Tray -->
-          <div class="post-action-tray hidden" id="owner-post-actions">
-            <div class="tray-title">Settlement & Verification</div>
-            <div class="tray-buttons">
-              <button class="action-btn btn-pay-confirm" id="btn-owner-pay-confirm">
-                💰 Confirm UPI Settlement (₹)
-              </button>
-              <button class="action-btn btn-dispute" id="btn-owner-dispute">
-                ⚠️ Raise Wage/Hours Dispute
-              </button>
-            </div>
-          </div>
-
-          <!-- Transcript Drawer Toggle (For Inspection) -->
-          <details class="transcript-drawer-toggle">
-            <summary>📜 View Employer Call Transcript Logs</summary>
-            <div class="phone-transcript-viewport" id="owner-transcript-stream" style="height: 140px; margin-top: 8px;">
-              <div class="chat-timestamp">Employer Voice Session Logs</div>
-            </div>
-          </details>
-
-        </div>
-      </section>
-
-    </main>
-
-    <!-- 3. Bottom Live Judge Telemetry Drawer -->
-    <footer class="telemetry-drawer">
-      <div class="drawer-header">
-        <div class="drawer-title-row">
-          <span class="telemetry-icon">📡</span>
-          <span class="drawer-title">Live Judge Telemetry & Settlement Ledger</span>
-          <span class="live-sync-indicator" id="sync-indicator">
-            <span class="live-pulse"></span> Auto-Syncing (2s)
-          </span>
-        </div>
-
-        <!-- Telemetry Navigation Tabs -->
-        <div class="drawer-tabs">
-          <button class="drawer-tab active" data-tab="sms-logs">
-            📱 SMS & Call Dispatches <span class="tab-count" id="count-sms">0</span>
-          </button>
-          <button class="drawer-tab" data-tab="active-jobs">
-            💼 Jobs & Seat Inventory <span class="tab-count" id="count-jobs">0</span>
-          </button>
-          <button class="drawer-tab" data-tab="work-history">
-            📜 Worker Ledger <span class="tab-count" id="count-history">0</span>
-          </button>
-          <button class="drawer-tab" data-tab="disputes">
-            ⚠️ Flagged Disputes <span class="tab-count" id="count-disputes">0</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tab Content Views -->
-      <div class="drawer-body">
-        <!-- TAB 1: SMS & Outbound Call Stream -->
-        <div class="tab-view active" id="tab-sms-logs">
-          <div class="table-scroller">
-            <table class="telemetry-table">
-              <thead>
-                <tr>
-                  <th style="width: 140px;">Timestamp</th>
-                  <th style="width: 130px;">Recipient</th>
-                  <th style="width: 100px;">Target Role</th>
-                  <th>Simulated SMS / Outbound Voice Notification</th>
-                </tr>
-              </thead>
-              <tbody id="sms-table-body">
-                <tr><td colspan="4" class="empty-cell">Waiting for state turns to trigger SMS...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- TAB 2: Active Jobs & Seats -->
-        <div class="tab-view" id="tab-active-jobs">
-          <div class="table-scroller">
-            <table class="telemetry-table">
-              <thead>
-                <tr>
-                  <th>Job Type</th>
-                  <th>Location (Area / State)</th>
-                  <th>Date & Time</th>
-                  <th>Daily Wage</th>
-                  <th style="width: 220px;">Seats Availability</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="jobs-table-body">
-                <tr><td colspan="6" class="empty-cell">No jobs in database. Owner can post a job via voice call.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- TAB 3: Work History Ledger -->
-        <div class="tab-view" id="tab-work-history">
-          <div class="table-scroller">
-            <table class="telemetry-table">
-              <thead>
-                <tr>
-                  <th>Worker Name</th>
-                  <th>Phone Number</th>
-                  <th>Total Jobs Completed</th>
-                  <th>Total Verified Earnings</th>
-                  <th>Last Settlement Date</th>
-                  <th>Trust Rating</th>
-                </tr>
-              </thead>
-              <tbody id="history-table-body">
-                <tr><td colspan="6" class="empty-cell">Complete a job and dual-confirm UPI payment to populate ledger.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- TAB 4: Flagged Disputes -->
-        <div class="tab-view" id="tab-disputes">
-          <div class="table-scroller">
-            <table class="telemetry-table">
-              <thead>
-                <tr>
-                  <th>Dispute ID</th>
-                  <th>Amount</th>
-                  <th>Reported Reason</th>
-                  <th>Status</th>
-                  <th>Logged At</th>
-                </tr>
-              </thead>
-              <tbody id="disputes-table-body">
-                <tr><td colspan="5" class="empty-cell">Zero active disputes. Operational health 100%.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </footer>
-
+<div class="wrap">
+  <div class="top" id="top">
+    <div class="logo">DhvaniWork</div>
+    <div class="cards" id="cards"></div>
+    <span class="dot" id="dot" title="Backend connection"></span>
+    <div class="pop" id="pop" hidden><button class="x" onclick="openCard=null;placePop()" aria-label="Close">X</button><div class="pc" id="pc"></div></div>
   </div>
 
-  <!-- Realtime Toast Stream Notification Container -->
-  <div class="toast-stream" id="toast-stream"></div>
+  <div class="stage">
+    <div class="col w">
+      <h2>WORKER</h2>
+      <div class="pw"><div class="phone"><div class="screen" id="worker-screen" data-mode="idle"><div class="notch"></div>
+        <div class="idle">
+          <div class="av" data-av></div>
+          <div class="nm" style="top:10.9em">DhvaniWork</div>
+          <button class="mic" style="top:22.4em" onclick="startCall('worker')" aria-label="Start worker call" data-mic></button>
+          <div class="tap" style="top:35.8em">TAP TO START<br>CALL</div>
+        </div>
+        <div class="incall">
+          <div class="wv" data-wv></div>
+          <div class="nm" style="top:11.4em">DhvaniWork</div>
+          <div class="keys" data-keys="worker"></div>
+          <div class="cmpl">Press 0 to register a complaint</div>
+          <button class="hang" onclick="endCall('worker')" aria-label="End call" data-hang></button>
+        </div>
+      </div></div></div>
+    </div>
 
-  <!-- App Logic -->
-  <script src="app.js"></script>
+    <div class="col">
+      <h2>EMPLOYER</h2>
+      <div class="pw"><div class="phone"><div class="screen" id="owner-screen" data-mode="idle"><div class="notch"></div>
+        <div class="idle">
+          <div class="av" data-av></div>
+          <button class="mic" style="top:15.2em" onclick="startCall('owner')" aria-label="Start employer call" data-mic></button>
+          <div class="tap" style="top:28.6em">TAP TO START<br>CALL</div>
+          <input class="msg" id="owner-msg" style="top:36.6em" placeholder="Send a message" autocomplete="off">
+        </div>
+        <div class="incall">
+          <div class="wv" data-wv></div>
+          <div class="nm" style="top:11.4em">DhvaniWork</div>
+          <div class="keys" data-keys="owner"></div>
+          <button class="hang" onclick="endCall('owner')" aria-label="End call" data-hang></button>
+        </div>
+      </div></div>
+      <div class="side" id="sms"><div class="sh"><span></span>DhvaniWork</div><div class="sb" id="smsb"></div></div></div>
+    </div>
+  </div>
+
+  <section class="ledger">
+    <h3>Live Judge Telemetry &amp; Settlement Ledger</h3><hr>
+    <div class="tabs" id="tabs"></div>
+    <div class="tw" id="tbl"></div>
+  </section>
+</div>
+<div id="toast"></div>
+
+<script>
+const API=new URLSearchParams(location.search).get('api')||(['localhost','127.0.0.1',''].includes(location.hostname)?'http://127.0.0.1:8000':'https://YOUR-APP.onrender.com'); // <- after deploying, put your Render URL here
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const R={worker:{phone:'9876543210'},owner:{phone:'9123456780'}};
+for(const k in R)Object.assign(R[k],{sid:'',st:'GREETING',lang:'en',on:false,gen:0,cancel:false,last:null,busy:false,heard:false,listening:false,noInput:0,cut:null});
+let D={},openCard=null,tab='Live call',LOG=[],TRUST=[];
+const ST={worker:'Idle',owner:'Idle'},seen=new Set();
+
+/* ---------- artwork ---------- */
+const SVG={
+ av:'<svg width="70%" height="70%" viewBox="0 0 24 24" fill="#a3aabb"><circle cx="12" cy="8.5" r="4.6"/><path d="M3.5 21.5c0-5.200 4-7.800 8.500-7.800s8.500 2.600 8.500 7.800z"/></svg>',
+ mic:'<svg width="62%" height="62%" viewBox="0 0 24 24"><rect x="8.500" y="2" width="7" height="12.500" rx="3.500" fill="#fff"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V22M8.500 22h7" stroke="#fff" stroke-width="1.800" fill="none" stroke-linecap="round"/></svg>',
+ hang:'<svg width="88%" height="88%" viewBox="0 0 24 24"><path d="M3 15.500c5-5 13-5 18 0" stroke="#fff" stroke-width="3.400" fill="none" stroke-linecap="round"/></svg>'};
+document.querySelectorAll('[data-av]').forEach(e=>e.innerHTML=SVG.av);
+document.querySelectorAll('[data-mic]').forEach(e=>e.innerHTML=SVG.mic);
+document.querySelectorAll('[data-hang]').forEach(e=>e.innerHTML=SVG.hang);
+const H=[30,55,40,75,50,90,60,100,60,90,50,75,40,55,30];
+document.querySelectorAll('[data-wv]').forEach(e=>e.innerHTML=H.map((h,i)=>`<i style="--h:${h}%;--n:${i};height:${h*.5}%"></i>`).join(''));
+document.querySelectorAll('[data-keys]').forEach(el=>{const r=el.dataset.keys;
+ el.innerHTML='123456789'.split('').map(d=>`<button onclick="key('${r}','${d}')">${d}</button>`).join('')+`<button class="z" onclick="key('${r}','0')">0</button>`});
+
+const GREET=[['en','Welcome to DhvaniWork. Which language do you prefer: Hindi, Telugu, Malayalam, or English?'],['hi','आप कौन सी भाषा चाहते हैं?'],['te','మీరు ఏ భాష కోరుకుంటున్నారు?'],['ml','ഏത് ഭാഷയാണ് വേണ്ടത്?']];
+/* shorter re-ask, used when the language was not caught or nobody spoke */
+const GREET2=[['en','Sorry, I did not catch that. Please say your language: Hindi, Telugu, Malayalam, or English.'],['hi','कृपया अपनी भाषा बोलें: हिंदी, तेलुगु, मलयालम या अंग्रेज़ी।'],['te','దయచేసి మీ భాష చెప్పండి: హిందీ, తెలుగు, మలయాళం లేదా ఇంగ్లీష్.'],['ml','ദയവായി നിങ്ങളുടെ ഭാഷ പറയുക: ഹിന്ദി, തെലുങ്ക്, മലയാളം അല്ലെങ്കിൽ ഇംഗ്ലീഷ്.']];
+const NOHEAR={en:'Sorry, I cannot hear you. Please call again.',hi:'माफ़ कीजिए, आपकी आवाज़ नहीं आ रही। कृपया दोबारा कॉल करें।',te:'క్షమించండి, మీ స్వరం వినిపించడం లేదు. దయచేసి మళ్లీ కాల్ చేయండి.',ml:'ക്ഷമിക്കണം, നിങ്ങളുടെ ശബ്ദം കേൾക്കുന്നില്ല. ദയവായി വീണ്ടും വിളിക്കൂ.'};
+function replay(role){const r=R[role];if(r.last)speak(role,r.last[0],r.last[1],true)}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),3400)}
+const scr=r=>$('#'+r+'-screen');
+const clock=()=>new Date().toTimeString().slice(0,5);
+function status(r,t){ST[r]=t;if(tab==='Live call')ledger()}
+function wave(r,on,kind){const s=scr(r).classList;s.toggle('wave',on);s.toggle('listen',on&&kind==='listen')}
+function log(who,side,text){if(!text)return;LOG.push({who,side,text,t:clock()});if(LOG.length>80)LOG.shift();if(tab==='Live call')ledger()}
+
+/* ---------- call engine ---------- */
+/* A phone call has no buttons: the agent asks, the caller SPEAKS. The mic is open while the agent
+   reads the 4-language greeting, so the caller can cut in the moment they say their language. */
+function startCall(role,greet=true){const r=R[role];if(r.on)return;
+ Object.assign(r,{on:true,sid:'sess_'+role[0]+'_'+Math.random().toString(36).slice(2,9),st:'GREETING',lang:'en',gen:r.gen+1,busy:false,heard:false,listening:false,noInput:0,cut:null});
+ scr(role).dataset.mode='call';status(role,'Connecting…');
+ if(role==='owner')$('#sms').classList.add('show');
+ const g=r.gen;
+ if(greet)askLanguage(role,g,GREET);
+ return g}
+function endCall(role){const r=R[role];r.on=false;r.gen++;stopRec(role);cutAgent(role);r.audio=null;
+ wave(role,false);scr(role).dataset.mode='idle';status(role,'Idle');
+ if(role==='worker'){TRUST=[];if(tab==='Live call')ledger()}}
+function stopRec(role){const r=R[role];if(r.rec&&r.rec.state!=='inactive'){r.cancel=true;r.rec.stop()}}
+function cutAgent(role){const r=R[role];if(r.audio)r.audio.pause();if(r.cut)r.cut()}
+function speak(role,text,lang,nolog){const r=R[role];if(!nolog)log(role,'agent',text);r.last=[text,lang];
+ return new Promise(res=>{if(!text)return res();
+  status(role,'Agent speaking…');wave(role,true,'speak');r.busy=true;
+  const l=['en','hi','te','ml'].includes(lang)?lang:'en';
+  const a=r.audio=new Audio(`${API}/voice/tts?lang=${l}&text=${encodeURIComponent(text.slice(0,950))}`);
+  let fin=false;
+  const done=()=>{if(fin)return;fin=true;r.busy=false;r.cut=null;if(r.listening)wave(role,true,'listen');else wave(role,false);res()};
+  r.cut=done;a.onended=done;a.onerror=done;a.play().catch(done)})}
+/* Ask for the language. The caller may answer at any point while the agent is still talking. */
+async function askLanguage(role,g,list){const r=R[role];r.heard=false;r.loud=0;
+ await listen(role,g,true);
+ if(!r.rec)return;                                   // mic unavailable
+ for(const [l,t] of list){
+  if(r.loud>0)await new Promise(ok=>setTimeout(ok,450));   // caller just started talking: wait and see before the next clip
+  if(!r.on||r.gen!==g||r.heard)break;
+  await speak(role,t,l)}}
+/* Nobody spoke (or nothing could be understood): ask the SAME question again, never move on. */
+async function silence(role,g){const r=R[role];if(!r.on||r.gen!==g)return;
+ r.noInput=(r.noInput||0)+1;
+ if(r.noInput>=3){await speak(role,NOHEAR[r.lang]||NOHEAR.en,r.lang);status(role,'No response');return endCall(role)}
+ if(r.st==='GREETING')return askLanguage(role,g,GREET2);
+ if(r.last)await speak(role,r.last[0],r.last[1],true);
+ listen(role,g)}
+let mic=null;
+async function listen(role,g,barge){const r=R[role];if(!r.on||r.gen!==g)return;
+ try{if(!mic||!mic.active)mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+ catch(e){toast('Microphone blocked. Allow it in the address bar, or use the keypad.');status(role,'Mic unavailable');return}
+ if(!r.on||r.gen!==g)return;
+ r.listening=true;if(!r.busy){status(role,'Listening…');wave(role,true,'listen')}
+ const ctx=r.ctx=r.ctx||new(window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+ const an=ctx.createAnalyser();an.fftSize=512;const src=ctx.createMediaStreamSource(mic);src.connect(an);
+ const buf=new Float32Array(an.fftSize),chunks=[],rec=new MediaRecorder(mic);r.rec=rec;
+ let spoke=false,quiet=0,idle=0;r.loud=0;const GAP=role==='owner'?2000:1300;
+ rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ const vad=setInterval(()=>{an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const lv=Math.sqrt(s/buf.length);
+  if(r.busy){                                          // agent is talking
+   if(barge&&lv>0.06){if(++r.loud>=3){spoke=true;r.heard=true;cutAgent(role);status(role,'Listening…');wave(role,true,'listen')}}else r.loud=0;
+   idle=0;return}
+  if(lv>0.02){if(!spoke){spoke=true;r.heard=true}quiet=0}else if(spoke){quiet+=100;if(quiet>=GAP)rec.stop()}
+  if(!spoke){idle+=100;if(idle>12000)rec.stop()}},100);
+ rec.onstop=async()=>{clearInterval(vad);src.disconnect();r.listening=false;wave(role,false);r.rec=null;
+  if(r.cancel){r.cancel=false;return}
+  if(!r.on||r.gen!==g)return;
+  if(!spoke)return silence(role,g);
+  status(role,'Thinking…');
+  const fd=new FormData();fd.append('file',new Blob(chunks,{type:rec.mimeType||'audio/webm'}),'speech.webm');
+  if(r.st!=='GREETING')fd.append('language',r.lang);
+  try{const j=await(await fetch(API+'/voice/transcribe',{method:'POST',body:fd})).json();if(j.transcript)return turn(role,j.transcript,g)}catch(e){}
+  silence(role,g)};
+ rec.start(250)}
+async function turn(role,text,g,silent){const r=R[role];if(!r.on||r.gen!==g)return;
+ if(!silent)log(role,'user',text);status(role,'Thinking…');let d;
+ try{const res=await fetch(API+'/sim/turn',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({session_id:r.sid,phone:r.phone,role,transcript:text,language_hint:r.lang})});
+  if(!res.ok)throw 0;d=await res.json()}
+ catch(e){toast('Server error. Is the backend running?');return listen(role,g)}
+ r.st=d.state;r.lang=d.language||r.lang;r.noInput=0;
+ if(role==='worker'){TRUST=/^(SELECT_JOB|CONFIRM_APPLY)$/.test(d.state)?((d.slots||{}).matched_jobs||[]):[]}
+ refresh();
+ if(silent)return d;
+ if(d.state==='GREETING')return askLanguage(role,g,GREET2);   // language not caught: ask again, caller can cut in
+ await speak(role,d.reply_text,r.lang);
+ if(!r.on||r.gen!==g)return;
+ if(/_END$/.test(d.state)||d.status==='completed'){status(role,'Call complete');return setTimeout(()=>endCall(role),1500)}
+ listen(role,g)}
+/* keypad: a worker pressing 0 registers a complaint (works at any point of the call) */
+function key(role,d){const r=R[role];if(!r.on)return;
+ stopRec(role);cutAgent(role);
+ const t=(role==='worker'&&d==='0')?'0':/^CONFIRM/.test(r.st)?(d==='1'?'yes':'no'):d;
+ turn(role,t,r.gen)}
+$('#owner-msg').addEventListener('keydown',async e=>{if(e.key!=='Enter')return;
+ const t=e.target.value.trim();if(!t)return;e.target.value='';
+ const r=R.owner;let g=r.gen;if(!r.on)g=startCall('owner',false);
+ stopRec('owner');cutAgent('owner');turn('owner',t,g)});
+
+/* ---------- top cards + popup ---------- */
+const CARDS=[['open_jobs','Open jobs','Open jobs, still hiring'],['seats','Seats filled','Seats filled, job by job'],['hired','Hired','Workers hired'],['paid','Paid (UPI)','Workers with confirmed payments'],['issues','Complaints','Disputes and complaints']];
+const KIND={not_paid:'Not paid',fee_demanded:'Asked for money',other:'Other'};
+function num(k){const c=D.counts||{},j=D.jobs||[];
+ return k==='open_jobs'?c.open_jobs:k==='seats'?j.reduce((a,x)=>a+x.seats_filled,0):k==='hired'?c.hired_matches:k==='paid'?c.confirmed_payments:(c.open_disputes||0)+(c.total_complaints||0)}
+$('#cards').innerHTML=CARDS.map(c=>`<button class="card" data-k="${c[0]}" onclick="openCard=openCard==='${c[0]}'?null:'${c[0]}';placePop()"><small>${c[1]}</small><b data-n="${c[0]}">0</b><i>▼</i></button>`).join('');
+const rows=(a,f)=>a.length?a.map((x,i)=>`<div class="row" style="animation-delay:${i*40}ms">${f(x)}</div>`).join(''):'<div class="empty">Nothing here yet.</div>';
+function popHtml(k){const j=D.jobs||[],A=D.applications||[];
+ if(k==='open_jobs')return rows(j.filter(x=>x.status==='open'),x=>`<span><b>${esc(x.work_type)}</b> · ${esc(x.area)}</span><span>₹${x.wage_per_day} · ${x.open_seats} open</span>`);
+ if(k==='seats')return rows(j,x=>`<span><b>${esc(x.work_type)}</b> · ${esc(x.area)}</span><span>${x.seats_filled}/${x.seats_total}</span>`);
+ if(k==='hired')return rows(A.filter(x=>x.status==='hired'||x.status==='completed'),x=>`<span><b>${esc(x.worker_name||x.worker_phone)}</b> → ${esc(x.work_type)}</span><span>${esc(x.area)}</span>`);
+ if(k==='paid')return rows(D.work_history||[],x=>`<span><b>${esc(x.name||x.phone)}</b> · ${x.total_jobs} job(s)</span><span>₹${x.total_earnings}</span>`);
+ const it=[...(D.disputes||[]).filter(x=>x.status==='open').map(x=>[`💳 ${esc(x.reason)}`,'₹'+x.amount]),
+  ...(D.complaints||[]).map(x=>[`🚩 ${esc(x.employer_phone)} · ${esc(KIND[x.kind]||x.kind)}`,esc(x.work_type)])];
+ const h=(D.counts||{}).hidden_employers||0;
+ return rows(it,x=>`<span>${x[0]}</span><span>${x[1]}</span>`)+(h?`<div class="row"><b>${h} employer(s) hidden from workers</b></div>`:'')}
+let popFor=null;
+function placePop(){const p=$('#pop');
+ document.querySelectorAll('.card').forEach(c=>c.classList.toggle('on',c.dataset.k===openCard));
+ if(!openCard){p.hidden=true;popFor=null;return}
+ const b=$(`.card[data-k="${openCard}"]`),h=$('#top').getBoundingClientRect(),c=b.getBoundingClientRect();
+ if(popFor!==openCard){p.hidden=true;void p.offsetWidth;p.hidden=false;popFor=openCard}
+ const w=p.offsetWidth;
+ p.style.top=(c.top-h.top+c.height*.63)+'px';
+ p.style.left=Math.max(10,Math.min(c.left-h.left+c.width/2-w*.39,h.width-w-10))+'px';
+ const html=`<h4>${CARDS.find(x=>x[0]===openCard)[2]}</h4>`+popHtml(openCard);
+ if($('#pc').dataset.h!==html){$('#pc').innerHTML=html;$('#pc').dataset.h=html}}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&openCard){openCard=null;placePop()}});
+document.addEventListener('click',e=>{if(openCard&&!e.target.closest('.pop,.card')){openCard=null;placePop()}});
+window.addEventListener('resize',()=>openCard&&placePop());
+
+/* ---------- ledger ---------- */
+const TABS=['Live call','Applications','Jobs','SMS','Workers','Issues'];
+const tbl=(h,r)=>r.length?`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map((x,i)=>`<tr style="animation-delay:${Math.min(i,10)*30}ms">${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<div class="empty">Nothing here yet. Start a call to see activity.</div>';
+const rep=id=>`<select data-a="rep" data-id="${id}"><option value="">Report…</option><option value="not_paid">Not paid</option><option value="fee_demanded">Asked for money</option></select>`;
+function acts(x){const id=x.id,B=(a,l,c)=>`<button class="b ${c||''}" data-a="${a}" data-id="${id}">${l}</button>`;
+ if(x.status==='interested')return B('hire','Hire','g')+B('reject','Reject','r');
+ if(x.status==='hired')return B('att','Check in')+B('pay','Pay ✓','g')+B('dis','Dispute','r')+rep(id);
+ if(x.status==='completed')return '✅ Paid '+rep(id);
+ return '—'}
+const hhmm=s=>String(s||'').slice(11,16);
+function liveHtml(){
+ const pill=(r,l)=>`<span class="lp"><i class="${R[r].on?'on':''}"></i>${l}: ${esc(ST[r])} <button class="b" onclick="replay('${r}')" title="Replay last spoken line">↻ Replay</button></span>`;
+ const lines=LOG.length?LOG.map(m=>`<div class="ln ${m.side}"><small>${m.who==='worker'?'Worker':'Employer'} · ${m.side==='agent'?'Agent':'Caller'} · ${m.t}</small>${esc(m.text)}</div>`).join(''):'<div class="empty">Tap a mic to start a call. The conversation appears here.</div>';
+ const cards=TRUST.length?TRUST.map((j,i)=>`<div class="tc t-${esc(j.trust_level||'new')}"><b>Option ${i+1}: ${esc(j.work_type)}</b><div>${esc(j.area)} · ₹${j.wage_per_day}/day · ${esc(String(j.start_time).slice(0,5))}</div><div class="chips"><span>${j.trust_level&&j.trust_level!=='new'?'🛡️':'⚪'} ${esc(j.trust_label||'New, not verified')}</span><span>${j.no_fee?'✅ No fee':'⚠️ No fee promise'}</span><span>💼 ${j.completed_jobs||0} done</span><span>🚩 ${j.complaints||0}</span></div></div>`).join(''):'<div class="empty">Job Trust Cards appear here when the agent reads jobs to the worker.</div>';
+ return `<div>${pill('worker','Worker')}${pill('owner','Employer')}</div><div class="live"><div class="log" id="logbox">${lines}</div><div class="tcs">${cards}</div></div>`}
+function ledger(){const A=D.applications||[],J=D.jobs||[];let h;
+ if(tab==='Live call')h=liveHtml();
+ if(tab==='Applications')h=tbl(['Worker','Job','Place','Status','Actions'],A.map(x=>[`<b>${esc(x.worker_name||x.worker_phone)}</b>`,esc(x.work_type),esc(x.area),`<span class="pill">${esc(x.status)}</span>`,acts(x)]));
+ if(tab==='Jobs')h=tbl(['Job','Place','Pay per day','Seats','Date','Status'],J.map(x=>[`<b>${esc(x.work_type)}</b>`,esc(x.area+', '+x.district),'₹'+x.wage_per_day,`${x.seats_filled}/${x.seats_total}`,esc(x.work_date),`<span class="pill">${esc(x.status)}</span>`]));
+ if(tab==='SMS')h=tbl(['To','Message','Time'],(D.sms_logs||[]).map(x=>[`${esc(x.role)} · ${esc(x.recipient_phone)}`,esc(x.message),hhmm(x.created_at)]));
+ if(tab==='Workers')h=tbl(['Worker','Phone','Jobs paid','Total earned'],(D.work_history||[]).map(x=>[`<b>${esc(x.name||'—')}</b>`,esc(x.phone),x.total_jobs,'₹'+x.total_earnings]));
+ if(tab==='Issues')h=tbl(['Type','Detail','Status'],[...(D.disputes||[]).map(x=>['Payment dispute',esc(x.reason)+' (₹'+x.amount+')',`<span class="pill">${esc(x.status)}</span>`]),
+  ...(D.complaints||[]).map(x=>['Complaint',esc(x.employer_phone+' · '+x.work_type+' · '+(KIND[x.kind]||x.kind)),'<span class="pill">filed</span>'])]);
+ const t=$('#tbl');
+ if(t.dataset.h!==h){const keep=tab==='Live call'&&t.dataset.tab==='Live call';t.dataset.h=h;t.dataset.tab=tab;
+  const old=keep&&$('#logbox'),atEnd=!old||old.scrollHeight-old.scrollTop-old.clientHeight<40;
+  t.innerHTML=h;if(tab==='Live call'&&atEnd){const b=$('#logbox');if(b)b.scrollTop=b.scrollHeight}}}
+$('#tabs').innerHTML=TABS.map(t=>`<button class="tab" data-t="${t}">${t}</button>`).join('');
+$('#tabs').addEventListener('click',e=>{const t=e.target.dataset.t;if(t){tab=t;$('#tbl').dataset.h='';renderAll()}});
+const post=(u,b)=>fetch(API+u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.detail||'Request failed');return j});
+async function act(a,id,v){try{
+ if(a==='hire'||a==='reject'){await post(`/applications/${id}/hire`,{hire:a==='hire'});toast(a==='hire'?'Worker hired. Seat locked.':'Applicant rejected.')}
+ if(a==='att'){await post('/attendance',{application_id:id,check_in_method:'voice'});toast('Attendance marked.')}
+ if(a==='pay'){for(const who of['worker','owner'])await post('/payments/confirm',{application_id:id,actor_role:who,confirmed:true});toast('Payment confirmed by both sides.')}
+ if(a==='dis'){await post('/payments/confirm',{application_id:id,actor_role:'worker',confirmed:false,dispute_reason:'Payment not received'});toast('Dispute raised.')}
+ if(a==='rep'){if(!v)return;const j=await post('/complaints',{application_id:id,kind:v});toast(j.hidden?'Employer is now hidden from workers.':j.filed?'Complaint recorded.':'Already reported.')}
+ }catch(e){toast(e.message)}refresh()}
+$('#tbl').addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(b)act(b.dataset.a,b.dataset.id)});
+$('#tbl').addEventListener('change',e=>{if(e.target.dataset.a==='rep'&&e.target.value)act('rep',e.target.dataset.id,e.target.value)});
+
+/* ---------- SMS box (employer phone) ---------- */
+function renderSms(){const m=(D.sms_logs||[]).filter(x=>x.recipient_phone===R.owner.phone).slice(0,8).reverse();
+ if(m.length)$('#sms').classList.add('show');
+ $('#smsb').innerHTML=m.length?m.map(x=>{const n=!seen.has(x.id);seen.add(x.id);return `<div class="bub${n?' new':''}">${esc(x.message)}<small>${hhmm(x.created_at)}</small></div>`}).join(''):'<div class="bub ph">Messages from DhvaniWork appear here.</div>'}
+
+function renderAll(){
+ document.querySelectorAll('[data-n]').forEach(e=>e.textContent=num(e.dataset.n)||0);
+ document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.t===tab));
+ if(openCard)placePop();ledger();renderSms()}
+async function refresh(){
+ try{D=await(await fetch(API+'/admin/stats')).json();$('#dot').className='dot ok'}catch(e){$('#dot').className='dot';return}
+ renderAll()}
+renderAll();refresh();setInterval(refresh,2500);
+</script>
 </body>
 </html>

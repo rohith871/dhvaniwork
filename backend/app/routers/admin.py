@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 from app.db import get_db_connection
+from app.services.trust import HIDE_AT
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -17,7 +18,10 @@ def get_admin_stats():
                     (SELECT COUNT(*) FROM applications) AS total_applications,
                     (SELECT COUNT(*) FROM applications WHERE status = 'hired') AS hired_matches,
                     (SELECT COUNT(*) FROM payments WHERE status = 'confirmed') AS confirmed_payments,
-                    (SELECT COUNT(*) FROM disputes WHERE status = 'open') AS open_disputes
+                    (SELECT COUNT(*) FROM disputes WHERE status = 'open') AS open_disputes,
+                    (SELECT COUNT(*) FROM complaints) AS total_complaints,
+                    (SELECT COUNT(*) FROM (SELECT employer_phone FROM complaints
+                        GROUP BY employer_phone HAVING COUNT(DISTINCT worker_phone) >= 2) h) AS hidden_employers
                 """
             )
             counts = cur.fetchone()
@@ -71,6 +75,14 @@ def get_admin_stats():
 
             cur.execute(
                 """
+                SELECT id, employer_phone, worker_phone, kind, work_type, created_at
+                FROM complaints ORDER BY created_at DESC LIMIT 20
+                """
+            )
+            complaints = cur.fetchall()
+
+            cur.execute(
+                """
                 SELECT wh.worker_id, u.name, u.phone, wh.total_jobs, wh.total_earnings, wh.last_work_date
                 FROM work_history wh
                 JOIN users u ON u.id = wh.worker_id
@@ -95,6 +107,7 @@ def get_admin_stats():
         "disputes": [
             {**r, "id": str(r["id"]), "created_at": str(r["created_at"])} for r in disputes
         ],
+        "complaints": [{**r, "id": str(r["id"]), "created_at": str(r["created_at"])} for r in complaints],
         "sms_logs": [
             {**r, "id": str(r["id"]), "created_at": str(r["created_at"])} for r in sms_logs
         ],
