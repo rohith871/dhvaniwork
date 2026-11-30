@@ -27,3 +27,8 @@ class PaymentConfirmRequest(BaseModel):
     amount: int | None = Field(default=None, gt=0)
     upi_txn_id: str | None = None
     dispute_reason: str | None = None
+
+
+class ComplaintRequest(BaseModel):
+    application_id: str
+    kind: Literal["not_paid", "fee_demanded", "other"]

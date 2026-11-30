@@ -6,7 +6,10 @@ from typing import Any
 import psycopg
 from app.config import settings
 from app.services.matcher import search_top_k_jobs
-from app.services.voice import call_groq_extract_and_reply
+from app.services.voice import call_groq_extract_and_reply, to_native
+from app.services.textnorm import clean_slot, known_state, same_state, state_conflict, strip_particles, has_indic
+from app.services.native_prompts import NATIVE, NATIVE_OWNER, EN_END, EN_RETRY_END, EN_LANG_REASK, msg, sms
+from app.services.trust import HIDE_AT
 
 logger = logging.getLogger(__name__)
 
@@ -175,25 +178,215 @@ OWNER_PROMPTS: dict[str, dict[str, str]] = {
 }
 
 
-def _detect_language(text: str, current_lang: str) -> str:
+LANGS = ("en", "hi", "te", "ml")
+END_STATES = ("APPLIED_END", "POSTED_END", "COMPLAINT_END")
+
+# How each language name can come back from speech-to-text. Whisper often writes a short
+# one-word answer in the WRONG script (e.g. "Hindi" as Telugu letters, "Telugu" as Kannada),
+# so every spelling is listed explicitly and these always win over script guessing.
+_LANG_WORDS = {
+    "te": ("telugu", "telgu", "telagu", "telegu", "tellugu", "teluga",
+           "తెలుగు", "తెలుగూ", "తెలుగ", "తెలగు",
+           "तेलुगु", "तेलुगू", "तेलगु", "तेलगू", "तेलुगू",
+           "തെലുങ്ക്", "തെലുഗു", "തെലുങ്ക", "തെലുഗ്",
+           "ತೆಲುಗು", "தெலுங்கு", "తెలుగులో"),
+    "ml": ("malayalam", "malayalm", "malayali", "malyalam", "malayalm", "mallu",
+           "മലയാളം", "മലയാള", "മലയാളത്തിൽ",
+           "मलयालम", "मलयालम्", "మలయాళం", "మలయాళ", "ಮಲಯಾಳಂ", "மலையாளம்"),
+    "hi": ("hindi", "hindhi", "hindee",
+           "हिंदी", "हिन्दी", "హిందీ", "ഹിന്ദി", "ಹಿಂದಿ", "இந்தி"),
+    "en": ("english", "inglish", "angrezi", "angrejhi",
+           "अंग्रेज़ी", "अंग्रेजी", "इंग्लिश", "ఇంగ్లీష్", "ఇంగ్లీషు", "ఆంగ్లం",
+           "ഇംഗ്ലീഷ്", "ಇಂಗ್ಲಿಷ್", "ஆங்கிலம்"),
+}
+
+# Script -> language, used only when the caller answered in their own language without naming it.
+_SCRIPT_RANGES = (
+    (0x0900, 0x097F, "hi"),   # Devanagari
+    (0x0C00, 0x0C7F, "te"),   # Telugu
+    (0x0D00, 0x0D7F, "ml"),   # Malayalam
+    (0x0C80, 0x0CFF, "te"),   # Kannada letters: Whisper's usual mistake for Telugu speech
+)
+
+
+def _explicit_language(text: str, use_script: bool = False) -> str | None:
+    """Language the caller named (or, with use_script, answered in). None if unclear."""
     low = text.strip().lower()
-    if "telugu" in low or "te" == low:
-        return "te"
-    if "malayalam" in low or "ml" == low:
-        return "ml"
-    if "hindi" in low or "hi" == low:
-        return "hi"
-    if "english" in low or "en" == low:
-        return "en"
-    return current_lang or "en"
+    if not low:
+        return None
+    # If the caller names several languages ("Hindi or Telugu"), the one said first wins.
+    best: tuple[int, str] | None = None
+    for code, words in _LANG_WORDS.items():
+        for w in words:
+            pos = low.find(w)
+            if pos != -1 and (best is None or pos < best[0]):
+                best = (pos, code)
+    if best:
+        return best[1]
+    if low.strip(" .,!?") in ("te", "ml", "en"):   # "hi" is deliberately not here: it means "hello"
+        return low.strip(" .,!?")
+    from difflib import get_close_matches  # Whisper mishears: "telagu", "malayalam.", "hindhi"
+    for tok in re.findall(r"[a-z]+", low):
+        if len(tok) < 4:
+            continue
+        for code, words in _LANG_WORDS.items():
+            if get_close_matches(tok, [w for w in words if w.isascii()], n=1, cutoff=0.78):
+                return code
+    if use_script:  # caller answered in their own language/script
+        for ch in low:
+            o = ord(ch)
+            for lo, hi_, code in _SCRIPT_RANGES:
+                if lo <= o <= hi_:
+                    return code
+    return None
+
+
+_LANG_FILLER = {"please", "in", "speak", "language", "change", "switch", "to", "me", "with", "only", "use", "talk",
+                "the", "i", "want", "can", "you", "let", "us", "continue", "bhasha", "bhasa", "bhasha", "भाषा", "దయచేసి"}
+
+
+def _language_request(text: str) -> str | None:
+    """Mid-call: caller says just a language name ('Hindi', 'Telugu please') to switch.
+    A longer sentence that merely contains a language word is NOT a switch request."""
+    code = _explicit_language(text)
+    if not code:
+        return None
+    toks = [t.strip(" .,!?;:।\"'").lower() for t in text.split()]
+    content = [t for t in toks if t and t not in _LANG_FILLER]
+    return code if len(content) <= 2 else None
+
+
+def _detect_language(text: str, current_lang: str) -> str:
+    return _explicit_language(text) or current_lang or "en"
+
+
+# ---------------------------------------------------------------------------
+# Answer validation: the agent only moves to the next question after a usable answer.
+# ---------------------------------------------------------------------------
+_NOISE = {
+    "thank you", "thanks", "thank you very much", "thanks for watching", "thank you for watching", "you", "bye",
+    "bye bye", "okay", "ok", "uh", "um", "hmm", "mm", "huh", "so", "yeah", "yes", "no", "hello", "hi",
+    "धन्यवाद", "ధన్యవాదాలు", "നന്ദി",
+}
+
+
+def _is_noise(text: str) -> bool:
+    """True for empty text, punctuation/digits only, or typical Whisper hallucinations on silence."""
+    t = " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+    if not t or t in _NOISE:
+        return True
+    return sum(1 for c in t if c.isalpha()) < 2
+
+
+def _text_slot(name: str, nlu, text: str, retries: int) -> str | None:
+    """Validated value for a free-text question, or None (= ask the same question again)."""
+    if _is_noise(text):
+        return None
+    v = _slot_value(nlu(), text)
+    if _is_noise(v):
+        return None
+    if name == "ASK_STATE" and retries < 1 and not (known_state(v) or known_state(text)):
+        return None  # not a recognisable Indian state: ask once more, then accept what we heard
+    return v
+
+
+def _is_complaint_trigger(text: str) -> bool:
+    """Worker pressed 0 (keypad) or said 'complaint'."""
+    t = text.strip().lower()
+    if re.fullmatch(r"(?:dtmf[\s:_-]*|press[\s]*|dial[\s]*|key[\s]*)?0", t):
+        return True
+    words = t.split()
+    return len(words) <= 4 and any(w in t for w in ("complaint", "complain", "shikayat", "शिकायत", "ఫిర్యాదు", "പരാതി"))
+
+
+def _slot_value(groq_data: dict | None, text: str) -> str:
+    v = (groq_data or {}).get("extracted_value")
+    if isinstance(v, str) and 1 <= len(v.strip()) <= 60 and len(v.split()) <= 5:
+        return clean_slot(v)
+    return strip_particles(clean_slot(text))
+
+
+_MORNING = {"morning", "subah", "subha", "savere", "सुबह", "सवेरे", "ఉదయం", "udayam", "രാവിലെ", "raavile"}
+_AFTERNOON = {"afternoon", "noon", "dopahar", "दोपहर", "మధ్యాహ్నం", "madhyahnam", "ഉച്ച", "ഉച്ചയ്ക്ക്"}
+_EVENING = {"evening", "night", "shaam", "sham", "शाम", "रात", "సాయంత్రం", "sayantram", "రాత్రి", "വൈകുന്നേരം", "രാത്രി"}
+
+
+def _tokens(text: str) -> list[str]:
+    return [t.strip(" .,!?;:।\"'") for t in str(text or "").lower().split() if t.strip(" .,!?;:।\"'")]
+
+
+def _parse_time(text: str) -> str | None:
+    """HH:MM (24h) or None when no start time can be heard. Never guesses a default."""
+    low = str(text or "").strip().lower().replace(".", "")
+    toks = set(_tokens(low))
+    period = None
+    if toks & _MORNING:
+        period = "am"
+    elif toks & (_AFTERNOON | _EVENING):
+        period = "pm"
+    m = re.search(r"\b(\d{1,2})(?:[:\s](\d{2}))?\s*(am|pm)?\b", low)
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3) or period
+    else:
+        h, mi, ap = None, 0, period
+        for t in _tokens(low):                       # "eight", "ఎనిమిది", "आठ"
+            n = _NUM.get(t)
+            if n and 1 <= n <= 12:
+                h = n
+                break
+    if h is None:
+        if period == "am":
+            return "08:00"
+        if period == "pm":
+            return "17:00" if toks & _EVENING else "14:00"
+        return None
+    if ap == "pm" and h < 12:
+        h += 12
+    elif ap == "am" and h == 12:
+        h = 0
+    elif ap is None and 1 <= h <= 6:                  # nobody starts a labour shift at 3 in the night
+        h += 12
+    if 0 <= h <= 23 and 0 <= mi <= 59:
+        return f"{h:02d}:{mi:02d}"
+    return None
+
+
+_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+        "ek": 1, "do": 2, "teen": 3, "char": 4, "panch": 5, "paanch": 5, "chhe": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10,
+        "okati": 1, "rendu": 2, "moodu": 3, "naalugu": 4, "aidu": 5, "aaru": 6, "edu": 7, "enimidi": 8, "tommidi": 9, "padi": 10,
+        "onnu": 1, "randu": 2, "moonnu": 3, "naalu": 4, "anchu": 5, "aaru ": 6, "ezhu": 7, "ettu": 8, "ombathu": 9, "pathu": 10,
+        "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10,
+        "ఒకటి": 1, "ఒక్కరు": 1, "ఇద్దరు": 2, "ముగ్గురు": 3, "నలుగురు": 4, "ఐదుగురు": 5, "ఆరుగురు": 6, "ఏడుగురు": 7, "ఎనిమిదిమంది": 8, "పదిమంది": 10, "ముగ్గురూ": 3, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8, "తొమ్మిది": 9, "పది": 10,
+        "ഒന്ന്": 1, "രണ്ട്": 2, "മൂന്ന്": 3, "നാല്": 4, "അഞ്ച്": 5, "ആറ്": 6, "ഏഴ്": 7, "എട്ട്": 8, "ഒമ്പത്": 9, "പത്ത്": 10}
+_ML_ROUND = {"നൂറ": 100, "ഇരുനൂറ": 200, "മുന്നൂറ": 300, "നാനൂറ": 400, "അഞ്ഞൂറ": 500, "അറുനൂറ": 600, "എഴുനൂറ": 700,
+             "എണ്ണൂറ": 800, "തൊള്ളായിരം": 900, "ആയിരം": 1000}
+_HUNDRED = {"hundred", "hundreds", "sau", "vanda", "vandalu", "noorru", "nooru", "सौ", "వంద", "వందలు", "നൂറ്", "നൂറു"}
+_THOUSAND = {"thousand", "hazaar", "hazar", "veyyi", "veyi", "aayiram", "हज़ार", "हजार", "వెయ్యి", "వేయి", "ആയിരം"}
 
 
 def _parse_positive_int(text: str) -> int | None:
     match = re.search(r"\b(\d{1,6})\b", text.replace(",", ""))
-    if not match:
-        return None
-    val = int(match.group(1))
-    return val if val > 0 else None
+    if match:
+        val = int(match.group(1))
+        return val if val > 0 else None
+    total = cur = 0
+    seen = False
+    for tok in [t.strip(" .,!?;:।") for t in text.lower().split()]:
+        stem = tok.rstrip("\u0d4d\u0d41")  # Malayalam fused hundreds: എണ്ണൂറ് / എണ്ണൂറ്
+        if stem in _ML_ROUND:
+            total += _ML_ROUND[stem]; seen = True
+            continue
+        pre = next((tok[: -len(h)] for h in _HUNDRED if tok.endswith(h) and tok[: -len(h)] in _NUM), None)
+        if pre:  # fused "ఎనిమిదివందలు"
+            cur += _NUM[pre] * 100; seen = True
+            continue
+        if tok in _NUM:
+            cur += _NUM[tok]; seen = True
+        elif tok in _HUNDRED:
+            cur = (cur or 1) * 100; seen = True
+        elif tok in _THOUSAND:
+            total += (cur or 1) * 1000; cur = 0; seen = True
+    return (total + cur) or None if seen else None
 
 
 def _parse_option_number(text: str) -> int | None:
@@ -207,15 +400,15 @@ def _parse_option_number(text: str) -> int | None:
 
     opt1_tokens = {
         "one", "first", "1st", "ek", "pahla", "pehla", "pahli", "pehli",
-        "okati", "modati", "modatidi", "onnu", "onnamathethu", "aadyathethu", "onnamath"
+        "okati", "modati", "modatidi", "onnu", "onnamathethu", "aadyathethu", "onnamath", "एक", "ఒకటి", "ഒന്ന്"
     }
     opt2_tokens = {
         "two", "second", "2nd", "do", "doosra", "dusra", "doosri", "dusri",
-        "rendu", "rendava", "rendavadi", "randu", "randamathethu", "randamath"
+        "rendu", "rendava", "rendavadi", "randu", "randamathethu", "randamath", "दो", "రెండు", "രണ്ട്"
     }
     opt3_tokens = {
         "three", "third", "3rd", "teen", "teesra", "teesri",
-        "moodu", "moodava", "moodavadi", "moonnu", "moonnamathethu", "moonnamath"
+        "moodu", "moodava", "moodavadi", "moonnu", "moonnamathethu", "moonnamath", "तीन", "మూడు", "മൂന്ന്"
     }
 
     words = re.findall(r"\w+", low)
@@ -240,56 +433,151 @@ def _parse_option_number(text: str) -> int | None:
     return None
 
 
+_YES = {"yes", "y", "haan", "ha", "han", "avunu", "undhi", "undu", "athe", "ok", "okay", "sure", "1", "book",
+        "confirm", "apply", "हाँ", "हां", "जी", "ठीक", "అవును", "ఉంది", "సరే", "അതെ", "ഉണ്ട്", "ശരി"}
+_NO = {"no", "n", "naa", "nahi", "nahin", "kaadhu", "ledu", "illa", "0", "cancel", "decline",
+       "नहीं", "नही", "ना", "కాదు", "లేదు", "ఇల్లు", "ഇല്ല", "അല്ല"}
+
+
 def _parse_yes_no(text: str) -> bool | None:
-    low = text.strip().lower()
-    yes_tokens = {
-        "yes", "y", "haan", "ha", "avunu", "undhi", "undu", "athe",
-        "ok", "okay", "sure", "1", "book", "confirm", "apply"
-    }
-    no_tokens = {
-        "no", "n", "naa", "nahi", "kaadhu", "ledu", "illa", "0", "cancel", "decline"
-    }
-    if low in yes_tokens or any(tok in low.split() for tok in yes_tokens):
-        return True
-    if low in no_tokens or any(tok in low.split() for tok in no_tokens):
+    low = re.sub(r"[.,!?।]", " ", text.strip().lower())
+    words = low.split()
+    if any(w in _NO for w in words):
         return False
+    if any(w in _YES for w in words):
+        return True
     return None
+
+
+_TODAY = {"today", "aaj", "eeroju", "innu", "आज", "ఈరోజు", "ఇవాళ", "ഇന്ന്"}
+_TOMORROW = {"tomorrow", "kal", "repu", "nale", "कल", "రేపు", "നാളെ"}
+_DAY_AFTER = {"parson", "parsoon", "ellundi", "mattannal", "परसों", "ఎల్లుండి", "മറ്റന്നാൾ"}
+_MONTHS = {"january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
+           "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+           "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12}
+
+
+def _mk_date(y: int, m: int, d: int) -> str | None:
+    try:
+        dt = date(y, m, d)
+    except ValueError:
+        return None
+    return dt.isoformat() if dt >= date.today() else None   # a past date is not a booking
 
 
 def _parse_work_date(text: str) -> str | None:
-    low = text.strip().lower()
+    """ISO date or None when no usable date was said. Never defaults to today."""
+    low = str(text or "").strip().lower()
+    if not low:
+        return None
+    words = set(_tokens(low)) | set(re.findall(r"[a-z]+", low))
     today = date.today()
-    if "today" in low or "aaj" in low or "eeroju" in low or "innu" in low:
+    if "day after tomorrow" in low or words & _DAY_AFTER:
+        return (today + timedelta(days=2)).isoformat()
+    if words & _TODAY:
         return today.isoformat()
-    if "tomorrow" in low or "kal" in low or "repu" in low or "nale" in low:
+    if words & _TOMORROW:
         return (today + timedelta(days=1)).isoformat()
-    match = re.search(r"\b(202\d-\d{2}-\d{2})\b", low)
-    if match:
-        return match.group(1)
+    m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", low)
+    if m:
+        return _mk_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.search(r"\b(\d{1,2})[/\-.](\d{1,2})(?:[/\-.](\d{2,4}))?\b", low)
+    if m:
+        y = int(m.group(3)) if m.group(3) else today.year
+        y += 2000 if y < 100 else 0
+        return _mk_date(y, int(m.group(2)), int(m.group(1)))
+    mon = next((_MONTHS[w] for w in re.findall(r"[a-z]+", low) if w in _MONTHS), None)
+    if mon:
+        nums = [int(n) for n in re.findall(r"\b(\d{1,2})(?:st|nd|rd|th)?\b", low)]
+        if nums:
+            return _mk_date(today.year, mon, nums[0])
     return None
 
 
-def _prompt_for_state(state: str, lang: str, slots: dict[str, Any], role: str = "worker") -> str:
-    if state == "SELECT_JOB":
-        jobs = slots.get("matched_jobs", [])
-        if not jobs:
-            return {
-                "en": "No matching local jobs found right now.",
-                "hi": "Is samay aas-paas koi mel khane wala kaam nahi mila.",
-                "te": "Prasthuthaniki saripoye local panulu emi levu.",
-                "ml": "Ippol matching local jolikal onnum labhyamalla.",
-            }.get(lang, "No matching local jobs found right now.")
+def _parse_wage(text: str) -> int | None:
+    v = _parse_positive_int(str(text or ""))
+    return v if v is not None and 50 <= v <= 100000 else None
 
+
+def _parse_seats(text: str) -> int | None:
+    v = _parse_positive_int(str(text or ""))
+    return v if v is not None and 1 <= v <= 1000 else None
+
+
+def _select_job_text(lang: str, jobs: list[dict]) -> str:
+    """The numbered list of jobs the agent reads out, in the caller's language."""
+    if lang not in ("hi", "te", "ml"):
         lines = ["Top local jobs available:"]
         for idx, job in enumerate(jobs, start=1):
             open_s = job.get("open_seats", int(job.get("seats_total", 1)) - int(job.get("seats_filled", 0)))
             lines.append(
                 f"Option {idx}: {job['work_type']} in {job['area']}, {job['district']} "
                 f"({open_s} of {job['seats_total']} seats open), "
-                f"Rs {job['wage_per_day']}/day at {job.get('start_time', '08:00 AM')}."
+                f"Rs {job['wage_per_day']}/day at {str(job.get('start_time', '08:00'))[:5]}."
             )
         lines.append("Say option number 1, 2, or 3.")
         return " ".join(lines)
+    head = {"hi": "ये काम उपलब्ध हैं। ", "te": "ఈ పనులు అందుబాటులో ఉన్నాయి. ", "ml": "ഈ ജോലികൾ ലഭ്യമാണ്. "}[lang]
+    tail = {"hi": " विकल्प नंबर 1, 2 या 3 बोलें।", "te": " ఎంపిక నంబర్ 1, 2 లేదా 3 చెప్పండి.", "ml": " ഓപ്ഷൻ നമ്പർ 1, 2 അല്ലെങ്കിൽ 3 പറയുക."}[lang]
+    parts = []
+    for i, j in enumerate(jobs, 1):
+        o = j.get("open_seats", int(j.get("seats_total", 1)) - int(j.get("seats_filled", 0)))
+        parts.append({"hi": f"विकल्प {i}: {j['area']} में {j['work_type']}, {o} सीट खाली, {j['wage_per_day']} रुपये प्रतिदिन।",
+                      "te": f"ఎంపిక {i}: {j['area']} లో {j['work_type']}, {o} ఖాళీలు, రోజుకు {j['wage_per_day']} రూపాయలు.",
+                      "ml": f"ഓപ്ഷൻ {i}: {j['area']}-ൽ {j['work_type']}, {o} ഒഴിവുകൾ, ദിവസം {j['wage_per_day']} രൂപ."}[lang])
+    return head + " ".join(parts) + tail
+
+
+def _native_dynamic(lang, state, slots, event, had_custom, role):
+    """Fixed native-script sentences for the key confirmations (no dependency on Groq)."""
+    if lang not in ("hi", "te", "ml"):
+        return None
+    jobs = slots.get("matched_jobs") or []
+    sj = slots.get("selected_job") or (jobs[0] if jobs else {})
+    et = (event or {}).get("type")
+    area, wt = sj.get("area"), sj.get("work_type")
+    wage = sj.get("wage_per_day")
+    yn = {"hi": ("हाँ", "नहीं"), "te": ("ఉంది", "లేదు"), "ml": ("ഉണ്ട്", "ഇല്ല")}[lang]
+    food = yn[0] if slots.get("food_provided") else yn[1]
+    trans = yn[0] if slots.get("transport_provided") else yn[1]
+    if et == "seat_booked":
+        rem = event.get("open_seats_remaining")
+        return {"hi": f"आपकी सीट बुक हो गई है: {area} में {wt}, {sj.get('work_date')}, {wage} रुपये प्रतिदिन। बचे हुए खाली स्थान: {rem}। {msg('COMPLAINT_HINT', lang)} धन्यवाद।",
+                "te": f"మీ సీటు బుక్ అయింది: {area} లో {wt}, {sj.get('work_date')}, రోజుకు {wage} రూపాయలు. మిగిలిన ఖాళీలు {rem}. {msg('COMPLAINT_HINT', lang)} ధన్యవాదాలు.",
+                "ml": f"നിങ്ങളുടെ സീറ്റ് ബുക്ക് ചെയ്തു: {area}-ൽ {wt}, {sj.get('work_date')}, ദിവസം {wage} രൂപ. ബാക്കി ഒഴിവുകൾ {rem}. {msg('COMPLAINT_HINT', lang)} നന്ദി."}[lang]
+    if et == "job_posted":
+        a, st, n, w = slots.get("area"), slots.get("state"), event.get("seats_total"), event.get("work_type")
+        return {"hi": f"{a}, {st} में {w} का काम {n} सीटों के साथ पोस्ट हो गया। पास के मजदूरों को सूचना भेजी जा रही है। धन्यवाद।",
+                "te": f"{a}, {st} లో {w} పని {n} ఖాళీలతో పోస్ట్ అయింది. దగ్గర్లోని కూలీలకు సమాచారం పంపుతున్నాం. ధన్యవాదాలు.",
+                "ml": f"{a}, {st}-ൽ {w} ജോലി {n} ഒഴിവുകളോടെ പോസ്റ്റ് ചെയ്തു. അടുത്തുള്ള തൊഴിലാളികളെ അറിയിക്കുന്നു. നന്ദി."}[lang]
+    if had_custom:
+        return None
+    if state == "SELECT_JOB" and jobs:
+        return _select_job_text(lang, jobs)
+    if state == "CONFIRM_APPLY" and sj:
+        return {"hi": f"क्या आप {area} में {wt} के काम के लिए, {wage} रुपये प्रतिदिन पर आवेदन करना चाहते हैं? हाँ या नहीं बोलें।",
+                "te": f"{area} లో {wt} పనికి, రోజుకు {wage} రూపాయలకు దరఖాస్తు చేయాలా? అవును లేదా కాదు అని చెప్పండి.",
+                "ml": f"{area}-ൽ {wt} ജോലിക്ക്, ദിവസം {wage} രൂപയ്ക്ക് അപേക്ഷിക്കട്ടെ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക."}[lang]
+    if state == "CONFIRM_JOB":
+        g = lambda k: slots.get(k)
+        return {"hi": f"काम दर्ज करें: {g('work_type')}, {g('seats_total')} मजदूर, {g('area')}, {g('district')}, {g('state')}, {g('work_date')} को {g('start_time')} बजे, {g('wage_per_day')} रुपये प्रतिदिन, खाना {food}, आने-जाने की सुविधा {trans}। हाँ या नहीं बोलें।",
+                "te": f"ఈ పనిని పోస్ట్ చేయాలా: {g('work_type')}, {g('seats_total')} కూలీలు, {g('area')}, {g('district')}, {g('state')}, {g('work_date')} న {g('start_time')} కు, రోజుకు {g('wage_per_day')} రూపాయలు, భోజనం {food}, రవాణా {trans}. అవును లేదా కాదు అని చెప్పండి.",
+                "ml": f"ഈ ജോലി പോസ്റ്റ് ചെയ്യട്ടെ: {g('work_type')}, {g('seats_total')} തൊഴിലാളികൾ, {g('area')}, {g('district')}, {g('state')}, {g('work_date')} ന് {g('start_time')} ന്, ദിവസം {g('wage_per_day')} രൂപ, ഭക്ഷണം {food}, യാത്രാസൗകര്യം {trans}. അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക."}[lang]
+    if state == "APPLIED_END" and role == "worker" and not event:
+        return msg("NO_JOBS", lang)
+    return None
+
+
+
+def _prompt_for_state(state: str, lang: str, slots: dict[str, Any], role: str = "worker") -> str:
+    if state in ("APPLIED_END", "POSTED_END"):
+        return NATIVE.get(lang, {}).get("END", EN_END)
+    if state == "SELECT_JOB":
+        jobs = slots.get("matched_jobs", [])
+        if not jobs:
+            return msg("NO_JOBS", lang)
+
+        return _select_job_text(lang, jobs)
 
     if state == "CONFIRM_APPLY":
         selected = slots.get("selected_job") or {}
@@ -348,6 +636,10 @@ def _prompt_for_state(state: str, lang: str, slots: dict[str, Any], role: str = 
             ),
         }.get(lang, "Confirm posting job? Say yes or no.")
 
+    if role == "owner" and state in NATIVE_OWNER.get(lang, {}):
+        return NATIVE_OWNER[lang][state]
+    if state in NATIVE.get(lang, {}):
+        return NATIVE[lang][state]
     if role == "owner" and state in OWNER_PROMPTS:
         owner_map = OWNER_PROMPTS[state]
         return owner_map.get(lang) or owner_map.get("en") or f"Please provide input for {state}."
@@ -390,6 +682,72 @@ def _upsert_user(conn: psycopg.Connection, phone: str, role: str, lang: str, slo
         return str(row["id"])
 
 
+def _register_complaint(conn, *, session_id, phone, sess, slots, language_hint):
+    """Worker pressed 0: register a complaint against the employer of their latest booked job."""
+    lang = sess["language"] if sess["language"] in LANGS else (language_hint or "en")
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id AS application_id, j.work_type, j.area,
+                   o.phone AS employer_phone, w.phone AS worker_phone
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            JOIN users o ON o.id = j.owner_id
+            JOIN users w ON w.id = a.worker_id
+            WHERE w.phone = %s AND a.status IN ('hired', 'completed')
+            ORDER BY COALESCE(a.hired_at, a.applied_at) DESC
+            LIMIT 1
+            """,
+            (phone,),
+        )
+        row = cur.fetchone()
+        event: dict[str, Any]
+        if not row:
+            text = msg("COMPLAINT_NONE", lang)
+            event = {"type": "complaint_none"}
+        else:
+            cur.execute(
+                """
+                INSERT INTO complaints (application_id, employer_phone, worker_phone, kind, work_type)
+                VALUES (%s::uuid, %s, %s, 'not_paid', %s)
+                ON CONFLICT (application_id, kind) DO NOTHING
+                RETURNING id
+                """,
+                (row["application_id"], row["employer_phone"], row["worker_phone"], row["work_type"]),
+            )
+            filed = cur.fetchone() is not None
+            cur.execute(
+                "SELECT COUNT(DISTINCT worker_phone) AS n FROM complaints WHERE employer_phone = %s",
+                (row["employer_phone"],),
+            )
+            hidden = int(cur.fetchone()["n"]) >= HIDE_AT
+            text = msg("COMPLAINT_OK" if filed else "COMPLAINT_DUP", lang, work_type=row["work_type"], area=row["area"])
+            if filed:
+                cur.execute(
+                    "INSERT INTO sms_logs (recipient_phone, role, message) VALUES (%s, 'worker', %s)",
+                    (phone, sms("WORKER_COMPLAINT", lang, work_type=row["work_type"], area=row["area"])),
+                )
+            event = {"type": "complaint_filed" if filed else "complaint_duplicate",
+                     "application_id": str(row["application_id"]), "kind": "not_paid", "employer_hidden": hidden}
+        slots["complaint"] = event
+        cur.execute(
+            """
+            UPDATE call_sessions
+            SET state = 'COMPLAINT_END', language = %s, retry_count = 0,
+                slots_json = %s::jsonb, status = 'completed', updated_at = now()
+            WHERE session_id = %s
+            """,
+            (lang, json.dumps(slots, default=str), session_id),
+        )
+    if lang in ("hi", "te", "ml"):
+        text = to_native(text, lang)
+    return {
+        "session_id": session_id, "phone": phone, "role": "worker", "state": "COMPLAINT_END",
+        "language": lang, "retry_count": 0, "status": "completed",
+        "reply_text": text, "slots": slots, "event": event,
+    }
+
+
 def advance_session(
     conn: psycopg.Connection,
     *,
@@ -427,6 +785,12 @@ def advance_session(
             )
             sess = cur.fetchone()
 
+    if sess["state"] in END_STATES:  # old finished session: start over
+        keep = {k: v for k, v in dict(sess["slots_json"] or {}).items()
+                if k in ("name", "skill", "state", "district", "area", "language")}
+        sess = dict(sess)
+        sess.update(state="GREETING", retry_count=0, slots_json=keep)
+
     state: str = sess["state"]
     retries: int = int(sess["retry_count"] or 0)
     slots: dict[str, Any] = dict(sess["slots_json"] or {})
@@ -435,61 +799,104 @@ def advance_session(
     event_created: dict[str, Any] | None = None
     custom_reply: str | None = None
 
-    # Language resolution:
+    # A worker who dials 0 (or says "complaint") at ANY point gets a complaint registered.
+    if role == "worker" and _is_complaint_trigger(clean_text):
+        return _register_complaint(conn, session_id=session_id, phone=phone, sess=sess,
+                                   slots=slots, language_hint=language_hint)
+
+    # Groq is only asked when the plain rules cannot decide (keeps every turn fast on a phone line).
+    _nlu_box: dict[str, Any] = {}
+
+    def nlu() -> dict | None:
+        if "v" not in _nlu_box:
+            _nlu_box["v"] = call_groq_extract_and_reply(
+                role=role, state=state, language=lang or language_hint or "en",
+                transcript=clean_text, slots=slots,
+            )
+        return _nlu_box["v"]
+
+    def nlu_value() -> str:
+        return str((nlu() or {}).get("extracted_value") or "")
+
+    # ---- Language resolution -------------------------------------------------------------
+    # GREETING: the caller says (or just speaks) their language. Afterwards the language only
+    # changes if they explicitly ask for another one ("Hindi please").
+    language_switched = False
+    lang: str | None
     if state == "GREETING":
-        lang = _detect_language(clean_text, language_hint or sess["language"] or "en")
+        lang = _explicit_language(clean_text, use_script=True)
     else:
-        detected = _detect_language(clean_text, "")
-        lang = detected if detected else (sess["language"] or language_hint or "en")
+        lang = sess["language"] or language_hint or "en"
+        asked = _language_request(clean_text)
+        if asked and asked != lang:
+            lang, language_switched = asked, True
+            slots["language"] = lang
 
-    # Optional Groq NLU assistance (gracefully bypassed on error)
-    groq_data = call_groq_extract_and_reply(
-        role=role,
-        state=state,
-        language=lang,
-        transcript=clean_text,
-        slots=slots,
-    )
-    if groq_data and groq_data.get("detected_language") and state == "GREETING":
-        lang = groq_data["detected_language"]
+    if state == "GREETING" and not lang:
+        guess = (nlu() or {}).get("detected_language") if not _is_noise(clean_text) else None
+        if guess in ("hi", "te", "ml"):
+            lang = guess
+        elif retries >= 1:  # already asked twice: carry on in English
+            lang = "en"
 
-    if state == "GREETING":
+    if language_switched:
+        valid_step = True  # just re-ask the current question in the new language
+
+    elif state == "GREETING" and not lang:  # language not caught: ask again (UI repeats the 4-language prompt)
+        lang = "en"
+        custom_reply = EN_LANG_REASK
+        valid_step = False
+
+    elif state == "GREETING":
         slots["language"] = lang
         state = "ASK_NAME" if role == "worker" else "ASK_WORK_TYPE"
         valid_step = True
 
     elif role == "worker":
-        if state == "ASK_NAME" and len(clean_text) >= 2:
-            slots["name"] = clean_text
-            state = "ASK_SKILL"
-            valid_step = True
-        elif state == "ASK_SKILL" and len(clean_text) >= 2:
-            slots["skill"] = clean_text
-            state = "ASK_STATE"
-            valid_step = True
-        elif state == "ASK_STATE" and len(clean_text) >= 2:
-            slots["state"] = clean_text
-            state = "ASK_DISTRICT"
-            valid_step = True
-        elif state == "ASK_DISTRICT" and len(clean_text) >= 2:
-            slots["district"] = clean_text
-            state = "ASK_AREA"
-            valid_step = True
-        elif state == "ASK_AREA" and len(clean_text) >= 2:
-            slots["area"] = clean_text
-            state = "ASK_DATE"
-            valid_step = True
+        if state == "ASK_NAME":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["name"] = v
+                state = "ASK_SKILL"
+                valid_step = True
+        elif state == "ASK_SKILL":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["skill"] = v
+                state = "ASK_STATE"
+                valid_step = True
+        elif state == "ASK_STATE":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["state"] = v
+                state = "ASK_DISTRICT"
+                valid_step = True
+        elif state == "ASK_DISTRICT":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["district"] = v
+                state = "ASK_AREA"
+                valid_step = True
+        elif state == "ASK_AREA":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["area"] = v
+                state = "ASK_DATE"
+                valid_step = True
         elif state == "ASK_DATE":
-            parsed_date = _parse_work_date(clean_text) or date.today().isoformat()
-            slots["work_date"] = parsed_date
-            state = "ASK_TIME"
-            valid_step = True
-        elif state == "ASK_TIME" and len(clean_text) >= 2:
-            slots["start_time"] = clean_text
-            state = "ASK_WAGE"
-            valid_step = True
+            d = _parse_work_date(clean_text) or (None if _is_noise(clean_text) else _parse_work_date(nlu_value()))
+            if d:
+                slots["work_date"] = d
+                state = "ASK_TIME"
+                valid_step = True
+        elif state == "ASK_TIME":
+            t = _parse_time(clean_text) or (None if _is_noise(clean_text) else _parse_time(nlu_value()))
+            if t:
+                slots["start_time"] = t
+                state = "ASK_WAGE"
+                valid_step = True
         elif state == "ASK_WAGE":
-            wage = _parse_positive_int(clean_text)
+            wage = _parse_wage(clean_text) or _parse_wage(nlu_value())
             if wage is not None:
                 slots["min_wage"] = wage
                 search_res = search_top_k_jobs(
@@ -520,8 +927,8 @@ def advance_session(
                 valid_step = True
         elif state == "SELECT_JOB":
             choice = _parse_option_number(clean_text)
-            if choice is None and groq_data and groq_data.get("extracted_value"):
-                choice = _parse_option_number(str(groq_data["extracted_value"]))
+            if choice is None and not _is_noise(clean_text):
+                choice = _parse_option_number(nlu_value())
 
             jobs = slots.get("matched_jobs", [])
             if choice is not None and 1 <= choice <= len(jobs):
@@ -531,21 +938,24 @@ def advance_session(
                 valid_step = True
         elif state == "CONFIRM_APPLY":
             ans = _parse_yes_no(clean_text)
-            if ans is None and groq_data and groq_data.get("extracted_value") is not None:
-                ans = _parse_yes_no(str(groq_data["extracted_value"]))
+            if ans is None and not _is_noise(clean_text):
+                ans = _parse_yes_no(nlu_value())
 
             if ans is True:
                 selected_job = slots.get("selected_job") or {}
                 job_id = selected_job.get("id") or slots.get("selected_job_id")
 
-                # Lock the job row in DB
+                # Lock the job row in DB (and read the employer, who must be told about the booking)
                 with conn.cursor() as cur:
                     cur.execute(
                         """
-                        SELECT id, seats_total, seats_filled, status, state, district, area, work_type, wage_per_day, work_date
-                        FROM jobs
-                        WHERE id = %s::uuid
-                        FOR UPDATE
+                        SELECT j.id, j.seats_total, j.seats_filled, j.status, j.state, j.district, j.area,
+                               j.work_type, j.wage_per_day, j.work_date,
+                               o.phone AS owner_phone, o.language AS owner_lang
+                        FROM jobs j
+                        JOIN users o ON o.id = j.owner_id
+                        WHERE j.id = %s::uuid
+                        FOR UPDATE OF j
                         """,
                         (job_id,),
                     )
@@ -556,200 +966,200 @@ def advance_session(
                 cross_state_blocked = (
                     worker_st
                     and job_st
-                    and worker_st != job_st
+                    and state_conflict(worker_st, job_st)
                     and not slots.get("allow_cross_state", False)
                 )
 
                 if cross_state_blocked:
                     state = "APPLIED_END"
-                    custom_reply = {
-                        "en": f"Local Boundary Guard Active: This job is in {job_db['state']}, but you searched from {slots.get('state')}. Cross-state booking blocked to protect local labor pools.",
-                        "hi": f"Rajya seema suraksha: Yeh kaam {job_db['state']} mein hai. Aapka rajya {slots.get('state')} hai. Doosre rajya ke aavedan pratibandhit hain.",
-                        "te": f"Boundary Guard Active: Ee pani {job_db['state']} lo undi, meeru {slots.get('state')} lo unnaru. Cross-state booking nishedham.",
-                        "ml": f"Boundary Guard Active: Ee joli {job_db['state']} aanu. Ningalude state {slots.get('state')} aanu. Vere samsthanathe aavedanam anuvadikkilla.",
-                    }.get(lang, "Cross-state booking blocked.")
+                    custom_reply = msg("CROSS_STATE", lang)
                     valid_step = True
                 elif not job_db or job_db["seats_filled"] >= job_db["seats_total"] or job_db["status"] != "open":
                     # ZERO OPEN SEATS REMAINING
                     rem = [j for j in slots.get("matched_jobs", []) if str(j.get("id")) != str(job_id)]
                     slots["matched_jobs"] = rem
-                    state = "SELECT_JOB" if rem else "APPLIED_END"
                     if rem:
                         slots.pop("selected_job", None)
-                    custom_reply = {
-                        "en": f"Sorry, all {job_db['seats_total'] if job_db else ''} seats for this job are already full. Please select from remaining options.",
-                        "hi": "Kshama karein, is kaam ke sabhi seats bhar chuke hain. Kripya doosra vikalp chunein.",
-                        "te": "Kshaminchandi, ee pani lo unna anni seats nindipoyayi. Dayachesi migilina options chudandi.",
-                        "ml": "Kshamikkanam, ee joliyude ella seatukalum niranju kazhinju. Baakki ulla jolikalil ninnu thiranjedukkoo.",
-                    }.get(lang, "All seats for this job are already filled.")
+                        state = "SELECT_JOB"
+                        custom_reply = msg("SEATS_FULL", lang) + " " + _select_job_text(lang, rem)
+                    else:
+                        state = "APPLIED_END"
+                        custom_reply = msg("SEATS_FULL_END", lang)
                     valid_step = True
                 else:
-                    # REAL DATABASE SEAT BOOKING TRANSACTION
                     worker_id = _upsert_user(conn, phone, "worker", lang, slots)
-                    new_filled = int(job_db["seats_filled"]) + 1
-                    new_job_status = "matched" if new_filled >= int(job_db["seats_total"]) else "open"
-                    open_seats_remaining = int(job_db["seats_total"]) - new_filled
-
                     with conn.cursor() as cur:
-                        # 1. Increment seats_filled and update job status
                         cur.execute(
-                            """
-                            UPDATE jobs
-                            SET seats_filled = %s,
-                                status = %s
-                            WHERE id = %s::uuid
-                            """,
-                            (new_filled, new_job_status, job_id),
-                        )
-
-                        # 2. Upsert application with status = 'hired' (and hired_at = now())
-                        cur.execute(
-                            """
-                            INSERT INTO applications (job_id, worker_id, status, hired_at)
-                            VALUES (%s::uuid, %s::uuid, 'hired', now())
-                            ON CONFLICT (job_id, worker_id) DO UPDATE SET
-                                status = 'hired',
-                                hired_at = now()
-                            RETURNING id, job_id, worker_id, status
-                            """,
+                            "SELECT status FROM applications WHERE job_id = %s::uuid AND worker_id = %s::uuid",
                             (job_id, worker_id),
                         )
-                        app_row = cur.fetchone()
+                        prior = cur.fetchone()
 
-                        # 3. Insert or update work_history for worker
-                        cur.execute(
-                            """
-                            INSERT INTO work_history (worker_id, total_jobs, total_earnings, avg_rating, last_work_date)
-                            VALUES (%s::uuid, 1, 0, 5.0, %s::date)
-                            ON CONFLICT (worker_id) DO UPDATE SET
-                                last_work_date = EXCLUDED.last_work_date
-                            """,
-                            (worker_id, job_db["work_date"]),
-                        )
+                    if prior and prior["status"] in ("hired", "completed"):
+                        # same worker calling again for a job they already hold: never use a second seat
+                        state = "APPLIED_END"
+                        valid_step = True
+                        custom_reply = msg("ALREADY_BOOKED", lang, work_type=job_db["work_type"], area=job_db["area"])
+                    else:
+                        # REAL DATABASE SEAT BOOKING TRANSACTION
+                        new_filled = int(job_db["seats_filled"]) + 1
+                        total_seats = int(job_db["seats_total"])
+                        new_job_status = "matched" if new_filled >= total_seats else "open"
+                        open_seats_remaining = total_seats - new_filled
+                        worker_name = slots.get("name") or phone
+                        owner_lang = job_db["owner_lang"] if job_db["owner_lang"] in LANGS else "en"
+                        fmt = dict(work_type=job_db["work_type"], area=job_db["area"],
+                                   work_date=str(job_db["work_date"]), wage=job_db["wage_per_day"])
 
-                        # 4. Insert SMS confirmation log
-                        cur.execute(
-                            """
-                            INSERT INTO sms_logs (recipient_phone, role, message)
-                            VALUES (%s, 'worker', %s)
-                            """,
-                            (
-                                phone,
-                                f"DhvaniWork: Seat booked for {job_db['work_type']} at {job_db['area']} (₹{job_db['wage_per_day']}/day). Seats remaining: {open_seats_remaining}.",
-                            ),
-                        )
+                        with conn.cursor() as cur:
+                            # 1. Increment seats_filled and update job status
+                            cur.execute(
+                                "UPDATE jobs SET seats_filled = %s, status = %s WHERE id = %s::uuid",
+                                (new_filled, new_job_status, job_id),
+                            )
 
-                    event_created = {
-                        "type": "seat_booked",
-                        "application_id": str(app_row["id"]),
-                        "job_id": str(job_id),
-                        "worker_id": str(worker_id),
-                        "seats_filled": new_filled,
-                        "seats_total": job_db["seats_total"],
-                        "open_seats_remaining": open_seats_remaining,
-                        "status": "hired",
-                    }
-                    slots["application_id"] = str(app_row["id"])
-                    slots["job_id"] = str(job_id)
-                    slots["worker_id"] = str(worker_id)
-                    slots["booking_status"] = "hired"
-                    state = "APPLIED_END"
-                    valid_step = True
+                            # 2. Upsert application with status = 'hired' (and hired_at = now())
+                            cur.execute(
+                                """
+                                INSERT INTO applications (job_id, worker_id, status, hired_at)
+                                VALUES (%s::uuid, %s::uuid, 'hired', now())
+                                ON CONFLICT (job_id, worker_id) DO UPDATE SET
+                                    status = 'hired',
+                                    hired_at = now()
+                                RETURNING id, job_id, worker_id, status
+                                """,
+                                (job_id, worker_id),
+                            )
+                            app_row = cur.fetchone()
 
-                    custom_reply = {
-                        "en": (
-                            f"Seat booked successfully for {job_db['work_type']} in {job_db['area']}, {job_db['state']} "
+                            # 3. Insert or update work_history for worker
+                            cur.execute(
+                                """
+                                INSERT INTO work_history (worker_id, total_jobs, total_earnings, avg_rating, last_work_date)
+                                VALUES (%s::uuid, 1, 0, 5.0, %s::date)
+                                ON CONFLICT (worker_id) DO UPDATE SET
+                                    last_work_date = EXCLUDED.last_work_date
+                                """,
+                                (worker_id, job_db["work_date"]),
+                            )
+
+                            # 4. SMS to the worker (their language) ...
+                            cur.execute(
+                                "INSERT INTO sms_logs (recipient_phone, role, message) VALUES (%s, 'worker', %s)",
+                                (phone, sms("WORKER_BOOKED", lang, left=open_seats_remaining, **fmt)),
+                            )
+                            # ... and to the EMPLOYER (their language): a worker has applied and booked
+                            cur.execute(
+                                "INSERT INTO sms_logs (recipient_phone, role, message) VALUES (%s, 'owner', %s)",
+                                (job_db["owner_phone"],
+                                 sms("OWNER_APPLIED", owner_lang, worker=worker_name, worker_phone=phone,
+                                     filled=new_filled, total=total_seats, **fmt)),
+                            )
+                            if new_filled >= total_seats:
+                                cur.execute(
+                                    "INSERT INTO sms_logs (recipient_phone, role, message) VALUES (%s, 'owner', %s)",
+                                    (job_db["owner_phone"], sms("OWNER_FULL", owner_lang, total=total_seats, **fmt)),
+                                )
+
+                        event_created = {
+                            "type": "seat_booked",
+                            "application_id": str(app_row["id"]),
+                            "job_id": str(job_id),
+                            "worker_id": str(worker_id),
+                            "seats_filled": new_filled,
+                            "seats_total": total_seats,
+                            "open_seats_remaining": open_seats_remaining,
+                            "status": "hired",
+                            "employer_notified": True,
+                        }
+                        slots["application_id"] = str(app_row["id"])
+                        slots["job_id"] = str(job_id)
+                        slots["worker_id"] = str(worker_id)
+                        slots["booking_status"] = "hired"
+                        state = "APPLIED_END"
+                        valid_step = True
+
+                        custom_reply = (
+                            f"Seat booked for {job_db['work_type']} in {job_db['area']}, {job_db['state']} "
                             f"on {job_db['work_date']} at Rs {job_db['wage_per_day']}/day. "
-                            f"Remaining open seats: {open_seats_remaining}. Your seat is confirmed! "
-                            f"Would you like to book another shift or end the call?"
-                        ),
-                        "hi": (
-                            f"{job_db['area']}, {job_db['state']} mein {job_db['work_type']} ke liye "
-                            f"Rs {job_db['wage_per_day']}/day par aapki seat safaltapoorvak book ho gayi hai. "
-                            f"Bachi hui open seats: {open_seats_remaining}. Aapka kaam confirm hai! "
-                            f"Kya aap koi doosra kaam dekhna chahte hain ya call samapt karein?"
-                        ),
-                        "te": (
-                            f"{job_db['area']}, {job_db['state']} lo {job_db['work_type']} pani kosam "
-                            f"Rs {job_db['wage_per_day']}/day tho mee seat vijayavanthamga book ayindi! "
-                            f"Migilina open seats: {open_seats_remaining}. Mee seat confirm cheyabadindi. "
-                            f"Meeru inko shift book chesukovalani anukuntunnara leda call end chesthara?"
-                        ),
-                        "ml": (
-                            f"{job_db['area']}, {job_db['state']}-il {job_db['work_type']} jolikkayi "
-                            f"Rs {job_db['wage_per_day']}/day-il ningalude seat vijayamayi book cheythu! "
-                            f"Baakki ulla open seats: {open_seats_remaining}. Ningalude seat confirm aayi. "
-                            f"Matthoru shift nokkano athava call avasanippikkanno?"
-                        ),
-                    }.get(
-                        lang,
-                        f"Seat booked successfully for {job_db['work_type']} in {job_db['area']} at Rs {job_db['wage_per_day']}/day. Remaining seats: {open_seats_remaining}.",
-                    )
+                            f"Remaining open seats: {open_seats_remaining}. The employer has been informed. "
+                            f"{msg('COMPLAINT_HINT', 'en')} Thank you."
+                        )
 
             elif ans is False:
                 state = "SELECT_JOB"
                 valid_step = True
-                custom_reply = {
-                    "en": "Booking cancelled. Please choose another option from the list or say option 1, 2, or 3.",
-                    "hi": "Booking radd kar di gayi hai. Kripya soochi mein se doosra vikalp chunein.",
-                    "te": "Booking cancel cheyabadindi. Dayachesi list nundi inko option chunchukondi.",
-                    "ml": "Booking cancel cheythu. Mattoru option thiranjedukkoo.",
-                }.get(lang, "Booking cancelled. Please choose another option.")
+                custom_reply = msg("BOOKING_CANCELLED", lang) + " " + _select_job_text(lang, slots.get("matched_jobs", []))
 
     elif role == "owner":
-        if state == "ASK_WORK_TYPE" and len(clean_text) >= 2:
-            slots["work_type"] = clean_text
-            state = "ASK_SEATS_TOTAL"
-            valid_step = True
+        if state == "ASK_WORK_TYPE":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["work_type"] = v
+                state = "ASK_SEATS_TOTAL"
+                valid_step = True
         elif state == "ASK_SEATS_TOTAL":
-            seats = _parse_positive_int(clean_text)
+            seats = _parse_seats(clean_text) or _parse_seats(nlu_value())
             if seats is not None:
                 slots["seats_total"] = seats
                 state = "ASK_STATE"
                 valid_step = True
-        elif state == "ASK_STATE" and len(clean_text) >= 2:
-            slots["state"] = clean_text
-            state = "ASK_DISTRICT"
-            valid_step = True
-        elif state == "ASK_DISTRICT" and len(clean_text) >= 2:
-            slots["district"] = clean_text
-            state = "ASK_AREA"
-            valid_step = True
-        elif state == "ASK_AREA" and len(clean_text) >= 2:
-            slots["area"] = clean_text
-            state = "ASK_DATE"
-            valid_step = True
+        elif state == "ASK_STATE":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["state"] = v
+                state = "ASK_DISTRICT"
+                valid_step = True
+        elif state == "ASK_DISTRICT":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["district"] = v
+                state = "ASK_AREA"
+                valid_step = True
+        elif state == "ASK_AREA":
+            v = _text_slot(state, nlu, clean_text, retries)
+            if v:
+                slots["area"] = v
+                state = "ASK_DATE"
+                valid_step = True
         elif state == "ASK_DATE":
-            parsed_date = _parse_work_date(clean_text) or date.today().isoformat()
-            slots["work_date"] = parsed_date
-            state = "ASK_TIME"
-            valid_step = True
-        elif state == "ASK_TIME" and len(clean_text) >= 2:
-            slots["start_time"] = clean_text
-            state = "ASK_WAGE"
-            valid_step = True
+            d = _parse_work_date(clean_text) or (None if _is_noise(clean_text) else _parse_work_date(nlu_value()))
+            if d:
+                slots["work_date"] = d
+                state = "ASK_TIME"
+                valid_step = True
+        elif state == "ASK_TIME":
+            t = _parse_time(clean_text) or (None if _is_noise(clean_text) else _parse_time(nlu_value()))
+            if t:
+                slots["start_time"] = t
+                state = "ASK_WAGE"
+                valid_step = True
         elif state == "ASK_WAGE":
-            wage = _parse_positive_int(clean_text)
+            wage = _parse_wage(clean_text) or _parse_wage(nlu_value())
             if wage is not None:
                 slots["wage_per_day"] = wage
                 state = "ASK_FOOD"
                 valid_step = True
         elif state == "ASK_FOOD":
             ans = _parse_yes_no(clean_text)
+            if ans is None and not _is_noise(clean_text):
+                ans = _parse_yes_no(nlu_value())
             if ans is not None:
                 slots["food_provided"] = ans
                 state = "ASK_TRANSPORT"
                 valid_step = True
         elif state == "ASK_TRANSPORT":
             ans = _parse_yes_no(clean_text)
+            if ans is None and not _is_noise(clean_text):
+                ans = _parse_yes_no(nlu_value())
             if ans is not None:
                 slots["transport_provided"] = ans
                 state = "CONFIRM_JOB"
                 valid_step = True
         elif state == "CONFIRM_JOB":
             ans = _parse_yes_no(clean_text)
-            if ans is None and groq_data and groq_data.get("extracted_value") is not None:
-                ans = _parse_yes_no(str(groq_data["extracted_value"]))
+            if ans is None and not _is_noise(clean_text):
+                ans = _parse_yes_no(nlu_value())
 
             if ans is True:
                 # REAL DATABASE JOB CREATION TRANSACTION
@@ -792,7 +1202,7 @@ def advance_session(
                         """,
                         (
                             phone,
-                            f"DhvaniWork: Job '{job_row['work_type']}' posted in {job_row['area']}, {job_row['state']} with {job_row['seats_total']} open seats at ₹{job_row['wage_per_day']}/day.",
+                            f"DhvaniWork: Job '{job_row['work_type']}' posted in {job_row['area']}, {job_row['state']} with {job_row['seats_total']} open seats at ₹{job_row['wage_per_day']}/day. You will get an SMS each time a worker applies.",
                         ),
                     )
 
@@ -808,40 +1218,15 @@ def advance_session(
                 state = "POSTED_END"
                 valid_step = True
 
-                custom_reply = {
-                    "en": (
-                        f"Job posted successfully for {job_row['work_type']} in {slots.get('area')}, {slots.get('state')} "
-                        f"with {job_row['seats_total']} open seats at Rs {slots.get('wage_per_day')}/day. "
-                        f"Nearby workers are being notified immediately via voice and SMS!"
-                    ),
-                    "hi": (
-                        f"{slots.get('area')}, {slots.get('state')} mein {job_row['work_type']} ke liye "
-                        f"Rs {slots.get('wage_per_day')}/day par {job_row['seats_total']} seats ke saath kaam post ho gaya. "
-                        f"Aas-paas ke shramikon ko suchit kiya ja raha hai!"
-                    ),
-                    "te": (
-                        f"{slots.get('area')}, {slots.get('state')} lo {job_row['work_type']} kosam "
-                        f"Rs {slots.get('wage_per_day')}/day tho {job_row['seats_total']} seats tho pani post cheyabadindi. "
-                        f"Mee area lo unna workers ki ventane theliya chestunnamu!"
-                    ),
-                    "ml": (
-                        f"{slots.get('area')}, {slots.get('state')}-il {job_row['work_type']} jolikkayi "
-                        f"Rs {slots.get('wage_per_day')}/day-il {job_row['seats_total']} seats-ode joli post cheythu. "
-                        f"Thozhilalikal udan thanne ariyikkappedum!"
-                    ),
-                }.get(
-                    lang,
-                    f"Job posted successfully in {slots.get('area')}, {slots.get('state')} with {job_row['seats_total']} open seats.",
+                custom_reply = (
+                    f"Job posted successfully for {job_row['work_type']} in {slots.get('area')}, {slots.get('state')} "
+                    f"with {job_row['seats_total']} open seats at Rs {slots.get('wage_per_day')}/day. "
+                    f"Nearby workers are being notified. You will get an SMS when a worker applies."
                 )
             elif ans is False:
                 state = "ASK_WORK_TYPE"
                 valid_step = True
-                custom_reply = {
-                    "en": "Job posting cancelled. Let's start over. What type of work do you need done?",
-                    "hi": "Kaam darj karna radd kar diya gaya hai. Kripya shuru se batayein: aapko kis kaam ke liye mazdoor chahiye?",
-                    "te": "Job posting cancel cheyabadindi. Marala modalupedadam: meeku elaanti pani kavali?",
-                    "ml": "Job posting cancel cheythu. Veendum thudangam: ethu tharam joliyanu vendathu?",
-                }.get(lang, "Job posting cancelled. What type of work do you need done?")
+                custom_reply = msg("JOB_CANCELLED", lang)
 
     if valid_step:
         retries = 0
@@ -849,36 +1234,27 @@ def advance_session(
         retries += 1
         if retries > settings.max_state_retries:
             state = "APPLIED_END" if role == "worker" else "POSTED_END"
+            custom_reply = NATIVE.get(lang, {}).get("RETRY_END", EN_RETRY_END)
 
-    session_status = "completed" if state in ("APPLIED_END", "POSTED_END") else "active"
+    session_status = "completed" if state in END_STATES else "active"
 
     if custom_reply:
         reply_text = custom_reply
     elif state == "APPLIED_END" and not event_created:
-        reply_text = {
-            "en": "No matching local jobs found right now. Try tomorrow or a nearby district.",
-            "hi": "Is samay aas-paas koi kaam nahi mila. Kripya kal ya kisi paas ke jile mein prayas karein.",
-            "te": "Prasthuthaniki local panulu emi levu. Repu prayatninchandi leda pakkana district chudandi.",
-            "ml": "Ippol matching local jolikal onnum labhyamalla. Nale allengil aduthulla jillayil nokkuka.",
-        }.get(lang, "No matching local jobs found right now. Try tomorrow or a nearby district.")
-    elif state == "POSTED_END" and event_created:
-        reply_text = {
-            "en": f"Job posted in {slots.get('area')}, {slots.get('state')} with {slots.get('seats_total')} open seats.",
-            "hi": f"{slots.get('area')}, {slots.get('state')} mein {slots.get('seats_total')} seats ke saath kaam darj ho gaya.",
-            "te": f"{slots.get('area')}, {slots.get('state')} lo {slots.get('seats_total')} seats tho pani post cheyabadindi.",
-            "ml": f"{slots.get('area')}, {slots.get('state')}-il {slots.get('seats_total')} open seatukalode joli post cheythu.",
-        }.get(lang, f"Job posted in {slots.get('area')}, {slots.get('state')} with {slots.get('seats_total')} open seats.")
-    elif state == "APPLIED_END" and event_created:
-        reply_text = {
-            "en": "Application submitted and seat booked successfully. Notification dispatched via SMS.",
-            "hi": "Aapki seat book ho gayi hai. SMS suchna bhej di gayi hai.",
-            "te": "Seat book ayindi. SMS dwara information pampabadindi.",
-            "ml": "Seat book aayi. SMS ariyippu ayachu.",
-        }.get(lang, "Application submitted and seat booked successfully.")
-    elif groq_data and groq_data.get("natural_reply"):
-        reply_text = groq_data["natural_reply"]
+        reply_text = msg("NO_JOBS", lang)
     else:
         reply_text = _prompt_for_state(state, lang, slots, role)
+
+    native_reply = _native_dynamic(lang, state, slots, event_created, bool(custom_reply), role)
+    if native_reply:
+        reply_text = native_reply
+
+    # The caller did not answer the question: say so (in their language) and ask the SAME question again.
+    if not valid_step and not custom_reply and state not in END_STATES and state != "GREETING":
+        reply_text = msg("REASK", lang) + reply_text
+
+    if lang in ("hi", "te", "ml"):
+        reply_text = to_native(reply_text, lang)
 
     with conn.cursor() as cur:
         cur.execute(

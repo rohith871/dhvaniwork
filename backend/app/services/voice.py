@@ -34,7 +34,10 @@ def call_groq_extract_and_reply(
     system_prompt = (
         "You are the NLU engine for DhvaniWork, an Indian voice job platform.\n"
         f"Role: {role}. State: {state}. Language: {language}.\n"
-        "Extract the slot value for the current state and reply naturally in the caller's language.\n"
+        "Extract the slot value for the current state. For ASK_SKILL, ASK_STATE, ASK_DISTRICT, ASK_AREA and "
+        "ASK_WORK_TYPE return extracted_value as a short English (Latin script) phrase, transliterating if needed "
+        "(e.g. എറണാകുളം -> Ernakulam, 'मैं केरल में हूँ' -> Kerala, 'mason work' -> mason). For ASK_NAME return only the name. "
+        "detected_language is the language the caller spoke in.\n"
         "States: ASK_NAME=full name, ASK_SKILL=work type, ASK_STATE=Indian state, "
         "ASK_DISTRICT=district, ASK_AREA=locality, ASK_DATE=date, ASK_TIME=start time HH:MM AM/PM, "
         "ASK_WAGE=integer rupees, ASK_WORK_TYPE=job description, ASK_SEATS_TOTAL=integer seats, "
@@ -54,7 +57,7 @@ def call_groq_extract_and_reply(
     )
 
     try:
-        with httpx.Client(timeout=2.5) as client:
+        with httpx.Client(timeout=3.5) as client:
             resp = client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={
@@ -163,3 +166,49 @@ def transcribe_audio_groq(
     except Exception as e:
         logger.warning(f"Groq Whisper transcription error: {e}")
         return None
+
+
+_SCRIPT = {"hi": ("Hindi", "Devanagari"), "te": ("Telugu", "Telugu"), "ml": ("Malayalam", "Malayalam")}
+_NATIVE_CACHE: dict[tuple[str, str], str] = {}
+
+
+def to_native(text: str, lang: str) -> str:
+    """Rewrite English/romanised text into native script so hi/te/ml TTS voices pronounce it.
+    Falls back to the original text on any failure."""
+    if lang not in _SCRIPT or not text or not settings.groq_api_key:
+        return text
+    letters = [c for c in text if c.isalpha()]
+    if not letters or sum(1 for c in letters if c.isascii()) / len(letters) < 0.3:
+        return text  # already native script
+    key = (text, lang)
+    if key in _NATIVE_CACHE:
+        return _NATIVE_CACHE[key]
+    name, script = _SCRIPT[lang]
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            resp = client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.groq_api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": settings.groq_model,
+                    "temperature": 0,
+                    "max_tokens": 400,
+                    "messages": [
+                        {"role": "system", "content": (
+                            f"Rewrite the user's text as natural spoken {name} written in {script} script so a {name} "
+                            f"text-to-speech voice can read it. The input may be English or romanised {name}. "
+                            "Keep digits and place names; say rupees for Rs. Output only the rewritten text.")},
+                        {"role": "user", "content": text},
+                    ],
+                },
+            )
+            if resp.status_code == 200:
+                out = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+                if out:
+                    if len(_NATIVE_CACHE) > 300:
+                        _NATIVE_CACHE.clear()
+                    _NATIVE_CACHE[key] = out
+                    return out
+    except Exception as e:
+        logger.warning(f"to_native failed: {e}")
+    return text

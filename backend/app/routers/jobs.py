@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Query
 from app.db import get_db_connection
-from app.models.schemas import AttendanceRequest, HireDecisionRequest, PaymentConfirmRequest
+from app.models.schemas import AttendanceRequest, ComplaintRequest, HireDecisionRequest, PaymentConfirmRequest
 from app.services.matcher import search_top_k_jobs
 
 router = APIRouter(tags=["jobs-and-workflow"])
@@ -304,3 +304,40 @@ def confirm_payment(payload: PaymentConfirmRequest):
                 "confirmed_by_owner": o_conf,
                 "amount": amount,
             }
+
+
+@router.post("/complaints")
+def file_complaint(payload: ComplaintRequest):
+    from app.services.trust import HIDE_AT
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT j.work_type, o.phone AS employer_phone, w.phone AS worker_phone
+                FROM applications a
+                JOIN jobs j ON j.id = a.job_id
+                JOIN users o ON o.id = j.owner_id
+                JOIN users w ON w.id = a.worker_id
+                WHERE a.id = %s::uuid
+                """,
+                (payload.application_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Application not found")
+            cur.execute(
+                """
+                INSERT INTO complaints (application_id, employer_phone, worker_phone, kind, work_type)
+                VALUES (%s::uuid, %s, %s, %s, %s)
+                ON CONFLICT (application_id, kind) DO NOTHING
+                RETURNING id
+                """,
+                (payload.application_id, row["employer_phone"], row["worker_phone"], payload.kind, row["work_type"]),
+            )
+            filed = cur.fetchone() is not None
+            cur.execute(
+                "SELECT COUNT(DISTINCT worker_phone) AS n FROM complaints WHERE employer_phone = %s",
+                (row["employer_phone"],),
+            )
+            hidden = int(cur.fetchone()["n"]) >= HIDE_AT
+            return {"filed": filed, "hidden": hidden}

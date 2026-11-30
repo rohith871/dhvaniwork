@@ -112,3 +112,15 @@ CREATE TABLE IF NOT EXISTS sms_logs (
 CREATE INDEX IF NOT EXISTS idx_jobs_geo_status ON jobs (state, district, area, work_date, status);
 CREATE INDEX IF NOT EXISTS idx_applications_job_worker ON applications (job_id, worker_id);
 CREATE INDEX IF NOT EXISTS idx_call_sessions_phone ON call_sessions (phone, status);
+
+CREATE TABLE IF NOT EXISTS complaints (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  application_id UUID NOT NULL REFERENCES applications(id),
+  employer_phone VARCHAR(15) NOT NULL,
+  worker_phone VARCHAR(15) NOT NULL,
+  kind VARCHAR(20) NOT NULL CHECK (kind IN ('not_paid', 'fee_demanded', 'other')),
+  work_type VARCHAR(50),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (application_id, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_complaints_employer ON complaints (employer_phone);

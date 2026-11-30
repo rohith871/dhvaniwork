@@ -2,29 +2,21 @@ import math
 from typing import Any
 import psycopg
 from app.config import settings
+import logging
+from app.services.textnorm import place_match, same_state, skill_match, state_conflict
+from app.services.trust import owner_trust_map
+
+logger = logging.getLogger(__name__)
 
 
-def _haversine_km(
-    lat1: float | None,
-    lng1: float | None,
-    lat2: float | None,
-    lng2: float | None,
-) -> float | None:
+def _haversine_km(lat1, lng1, lat2, lng2):
     if None in (lat1, lng1, lat2, lng2):
         return None
     r_km = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
-    d_lat = math.radians(lat2 - lat1)
-    d_lng = math.radians(lng2 - lng1)
-    a = (
-        math.sin(d_lat / 2) ** 2
-        + math.cos(p1) * math.cos(p2) * math.sin(d_lng / 2) ** 2
-    )
+    d_lat, d_lng = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(d_lat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(d_lng / 2) ** 2
     return 2 * r_km * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
-
-def _norm(val: str | None) -> str:
-    return (val or "").strip().lower()
 
 
 def search_top_k_jobs(
@@ -42,123 +34,70 @@ def search_top_k_jobs(
     allow_cross_state: bool = False,
     top_k: int | None = None,
 ) -> dict[str, Any]:
+    """State is the only hard filter (compared fuzzily, across scripts); the rest only ranks."""
     k = top_k or settings.top_k_jobs
     radius_limit = max_radius_km or settings.default_max_travel_radius_km
-    worker_state = _norm(state)
-    worker_district = _norm(district)
-    worker_area = _norm(area)
-    worker_skill = _norm(skill)
-
-    sql = """
-        SELECT
-            j.id,
-            j.owner_id,
-            j.work_type,
-            j.seats_total,
-            j.seats_filled,
-            (j.seats_total - j.seats_filled) AS open_seats,
-            j.area,
-            j.district,
-            j.state,
-            j.location_text,
-            j.lat,
-            j.lng,
-            j.work_date,
-            j.start_time,
-            j.wage_per_day,
-            j.food_provided,
-            j.transport_provided,
-            j.status
-        FROM jobs j
-        WHERE j.status = 'open'
-          AND (j.seats_total - j.seats_filled) > 0
-          AND (%s OR LOWER(j.state) = %s)
-          AND (%s::date IS NULL OR j.work_date = %s::date)
-    """
 
     with conn.cursor() as cur:
         cur.execute(
-            sql,
-            (
-                allow_cross_state,
-                worker_state,
-                work_date,
-                work_date,
-            ),
+            """
+            SELECT j.id, j.owner_id, j.work_type, j.seats_total, j.seats_filled,
+                   (j.seats_total - j.seats_filled) AS open_seats,
+                   j.area, j.district, j.state, j.location_text, j.lat, j.lng,
+                   j.work_date, j.start_time, j.wage_per_day, j.food_provided,
+                   j.transport_provided, j.status
+            FROM jobs j
+            WHERE j.status = 'open' AND (j.seats_total - j.seats_filled) > 0
+            """
         )
         rows = cur.fetchall()
+    trust = owner_trust_map(conn)
 
     ranked: list[dict[str, Any]] = []
     for row in rows:
-        job_state = _norm(row["state"])
-        job_district = _norm(row["district"])
-        job_area = _norm(row["area"])
-        job_type = _norm(row["work_type"])
+        t = trust.get(str(row["owner_id"]), {})
+        if t.get("hidden"):
+            logger.warning("job %s hidden: employer has complaints", row["id"])
+            continue
+        same_st = same_state(row["state"], state)
+        if not allow_cross_state and state_conflict(row["state"], state):
+            logger.warning("job %s blocked: state %r vs worker %r", row["id"], row["state"], state)
+            continue
         wage = int(row["wage_per_day"])
-
-        dist_km = _haversine_km(
-            lat,
-            lng,
-            float(row["lat"]) if row["lat"] is not None else None,
-            float(row["lng"]) if row["lng"] is not None else None,
-        )
-
-        # If coordinates exist on both sides and caller requested local radius, enforce radius
-        if dist_km is not None and dist_km > radius_limit and job_area != worker_area:
+        dist_km = _haversine_km(lat, lng,
+                                float(row["lat"]) if row["lat"] is not None else None,
+                                float(row["lng"]) if row["lng"] is not None else None)
+        same_district = same_st and bool(district) and place_match(row["district"], district)
+        same_area = same_st and bool(area) and place_match(row["area"], area)
+        if dist_km is not None and dist_km > radius_limit and not same_area:
             continue
 
-        score = 0.0
-        same_state = job_state == worker_state
-        same_district = same_state and bool(worker_district) and (job_district == worker_district)
-        same_area = same_state and bool(worker_area) and (job_area == worker_area)
-
-        if same_state:
-            score += 20.0
-        else:
-            score -= 100.0
-
-        if same_district:
-            score += 30.0
-
-        if same_area:
-            score += 50.0
-
-        if worker_skill and (worker_skill in job_type or job_type in worker_skill):
+        score = 20.0 if same_st else -100.0
+        score += 30.0 if same_district else 0.0
+        score += 50.0 if same_area else 0.0
+        if skill and skill_match(skill, row["work_type"]):
             score += 25.0
-
+        if work_date and str(row["work_date"]) == str(work_date):
+            score += 10.0
         if min_wage is not None:
-            if wage >= min_wage:
-                score += 10.0
-            else:
-                score -= 15.0
-
+            score += 10.0 if wage >= min_wage else -15.0
         if dist_km is not None:
             score -= min(dist_km * 1.5, 25.0)
 
         item = dict(row)
-        item["work_date"] = str(row["work_date"])
-        item["start_time"] = str(row["start_time"])
-        item["distance_km"] = round(dist_km, 1) if dist_km is not None else None
-        item["match_score"] = round(score, 2)
-        item["same_area"] = same_area
-        item["same_district"] = same_district
+        item.update(
+            work_date=str(row["work_date"]), start_time=str(row["start_time"]),
+            distance_km=round(dist_km, 1) if dist_km is not None else None,
+            match_score=round(score, 2), same_area=same_area, same_district=same_district,
+            trust_level=t.get("trust_level", "new"), trust_label=t.get("trust_label", "New, not verified"),
+            no_fee=t.get("no_fee", True), completed_jobs=t.get("completed_jobs", 0),
+            complaints=t.get("complaints", 0),
+        )
         ranked.append(item)
 
-    ranked.sort(
-        key=lambda x: (
-            x["match_score"],
-            1 if x["same_area"] else 0,
-            x["open_seats"],
-            x["wage_per_day"],
-        ),
-        reverse=True,
-    )
-
-    top_matches = ranked[:k]
-    return {
-        "count": len(top_matches),
-        "total_eligible": len(ranked),
-        "boundary_state": state,
-        "allow_cross_state": allow_cross_state,
-        "jobs": top_matches,
-    }
+    logger.warning("search state=%r district=%r area=%r skill=%r -> %d of %d open jobs eligible",
+                state, district, area, skill, len(ranked), len(rows))
+    ranked.sort(key=lambda x: (x["match_score"], x["same_area"], x["open_seats"], x["wage_per_day"]), reverse=True)
+    top = ranked[:k]
+    return {"count": len(top), "total_eligible": len(ranked), "boundary_state": state,
+            "allow_cross_state": allow_cross_state, "jobs": top}

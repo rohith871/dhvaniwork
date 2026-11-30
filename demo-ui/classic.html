@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DhvaniWork — Voice-First Operational Work & Fintech Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Ambient Gradient Background Lights -->
+  <div class="ambient-glow glow-saffron"></div>
+  <div class="ambient-glow glow-emerald"></div>
+  <div class="ambient-glow glow-cyan"></div>
+
+  <!-- Main App Shell -->
+  <div class="app-shell">
+
+    <!-- 1. Top Command Bar -->
+    <header class="command-bar">
+      <div class="brand-zone">
+        <div class="brand-logo">
+          <div class="logo-icon">
+            <span class="sound-wave"></span>
+            <span class="sound-wave"></span>
+            <span class="sound-wave"></span>
+            <span class="sound-wave"></span>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title">DhvaniWork <span class="tag-bhasha">ध्वनि / भाषा</span></div>
+            <div class="brand-subtitle">Voice-First Work-Tech & Fintech Engine (Groq + Edge-TTS)</div>
+          </div>
+        </div>
+
+        <div class="backend-status-pill" id="backend-status-pill">
+          <span class="status-dot pulse-green" id="health-dot"></span>
+          <span class="status-label" id="health-text">FastAPI: Connecting...</span>
+          <span class="ping-time" id="health-ping">--ms</span>
+        </div>
+      </div>
+
+      <!-- Live KPI Judge Metrics -->
+      <div class="kpi-zone">
+        <div class="kpi-card" data-stat="open_jobs">
+          <div class="kpi-label">Open Jobs</div>
+          <div class="kpi-value-row">
+            <span class="kpi-num" id="kpi-open-jobs">0</span>
+            <span class="kpi-icon saffron">💼</span>
+          </div>
+          <div class="kpi-sub">Active in DB</div>
+        </div>
+
+        <div class="kpi-card" data-stat="seats_filled">
+          <div class="kpi-label">Seats Filled</div>
+          <div class="kpi-value-row">
+            <span class="kpi-num" id="kpi-seats-filled">0</span>
+            <span class="kpi-icon emerald">🪑</span>
+          </div>
+          <div class="kpi-sub" id="kpi-seats-sub">0 total seats</div>
+        </div>
+
+        <div class="kpi-card" data-stat="hired_matches">
+          <div class="kpi-label">Hired Matches</div>
+          <div class="kpi-value-row">
+            <span class="kpi-num" id="kpi-hired-matches">0</span>
+            <span class="kpi-icon teal">🤝</span>
+          </div>
+          <div class="kpi-sub">Verified contracts</div>
+        </div>
+
+        <div class="kpi-card" data-stat="confirmed_payments">
+          <div class="kpi-label">Confirmed UPI</div>
+          <div class="kpi-value-row">
+            <span class="kpi-num" id="kpi-confirmed-payments">0</span>
+            <span class="kpi-icon green">₹</span>
+          </div>
+          <div class="kpi-sub">Dual-auth verified</div>
+        </div>
+
+        <div class="kpi-card" data-stat="open_disputes">
+          <div class="kpi-label">Open Disputes</div>
+          <div class="kpi-value-row">
+            <span class="kpi-num" id="kpi-open-disputes">0</span>
+            <span class="kpi-icon crimson">⚠️</span>
+          </div>
+          <div class="kpi-sub" id="dispute-sub">0 escalated</div>
+        </div>
+      </div>
+
+
+    </header>
+
+    <!-- 2. Dual Phone Simulators (Split Screen) -->
+    <main class="simulators-grid">
+
+      <!-- LEFT: Worker ("Shramik") Phone Simulator (Real Call Mode) -->
+      <section class="phone-wrapper worker-theme">
+        <div class="phone-mockup" id="worker-phone-mockup">
+          <!-- Phone Speaker Notch -->
+          <div class="phone-notch">
+            <div class="camera-lens"></div>
+            <div class="speaker-grill"></div>
+          </div>
+
+          <!-- Top Status Bar inside phone -->
+          <div class="phone-status-bar">
+            <span class="status-time" id="worker-clock">10:45 AM</span>
+            <span class="role-badge worker-badge" id="worker-call-status-pill">
+              <span class="dot-beacon saffron" id="worker-call-dot"></span>
+              <span id="worker-call-status-text">CALL IDLE</span>
+            </span>
+            <div class="phone-signals">
+              <span class="sig-5g" id="worker-signal-tag">5G VoNR</span>
+              <span class="sig-bars">●●●●</span>
+            </div>
+          </div>
+
+          <!-- VIEW A: DIALER SCREEN (When Call is Inactive) -->
+          <div class="phone-dialer-screen" id="worker-dialer-view">
+            <div class="agent-contact-card">
+              <div class="agent-avatar-ring">
+                <span class="agent-avatar-icon">🎙️</span>
+              </div>
+              <div class="agent-contact-title">DhvaniWork IVR Agent</div>
+              <div class="agent-contact-num">1800-DHVANI (Toll Free)</div>
+              <div class="agent-contact-sub">Voice AI Job Matching & Local Seat Guard</div>
+            </div>
+
+            <!-- Caller Profile Info -->
+            <div class="caller-profile-card">
+              <div class="profile-label">CALLER (SHRAMIK / श्रमिक):</div>
+              <div class="profile-row">
+                <span class="profile-name">Ramesh Kumar</span>
+                <span class="profile-phone">+91 <input type="text" id="worker-phone" class="phone-input" value="9876543210" maxlength="15"></span>
+              </div>
+            </div>
+
+            <!-- Language Selection before calling -->
+            <div class="dialer-lang-box">
+              <div class="dialer-box-title">Select Call Language / भाषा चुनें:</div>
+              <div class="dialer-lang-grid">
+                <button class="dial-lang-btn" data-lang="en">English <small>EN</small></button>
+                <button class="dial-lang-btn" data-lang="hi">हिंदी <small>Hindi</small></button>
+                <button class="dial-lang-btn" data-lang="te">తెలుగు <small>Telugu</small></button>
+                <button class="dial-lang-btn active" data-lang="ml">മലയാളം <small>Malayalam</small></button>
+              </div>
+            </div>
+
+            <!-- Big Glowing Call Button -->
+            <div class="dial-action-zone">
+              <button class="big-call-btn pulse-glow" id="btn-start-worker-call">
+                <span class="call-icon">📞</span>
+                <span class="call-label">Call Agent / फोन लगाएं</span>
+              </button>
+              <div class="call-hint">Free toll-free call • Zero data charges • AI Bhasha Engine</div>
+            </div>
+          </div>
+
+          <!-- VIEW B: ACTIVE CALL SCREEN (Minimal, Voice-First, No Clutter) -->
+          <div class="phone-active-call-screen hidden" id="worker-active-call-view">
+
+            <!-- Active Call Header with Timer -->
+            <div class="active-call-header">
+              <div class="active-call-left">
+                <div class="active-caller-name">DhvaniWork Voice Agent</div>
+                <div class="active-call-timer" id="worker-call-timer">00:00</div>
+              </div>
+              <div class="active-call-right">
+                <span class="hd-badge">HD AUDIO</span>
+                <span class="active-lang-badge" id="worker-active-lang-badge">ML</span>
+              </div>
+            </div>
+
+            <!-- State Machine Rail (Compact) -->
+            <div class="compact-stepper-box">
+              <div class="compact-stepper-top">
+                <span class="stepper-state-title">State: <strong id="worker-state-pill">GREETING</strong></span>
+                <span class="session-badge" id="worker-session-id">sess:active</span>
+              </div>
+              <div class="stepper-rail" id="worker-stepper-rail"></div>
+            </div>
+
+            <!-- Central Voice Equalizer & Waveform -->
+            <div class="call-waveform-box">
+              <canvas id="worker-waveform" width="340" height="54"></canvas>
+              <div class="call-wave-status" id="worker-wave-state">Agent Speaking...</div>
+            </div>
+
+            <!-- Live Spoken Prompt Display (What Caller Hears Now) -->
+            <div class="spoken-prompt-card">
+              <div class="prompt-header">
+                <span class="prompt-icon">🔊</span>
+                <span class="prompt-label">Agent Voice Output (Spoken via Edge-TTS):</span>
+                <button class="replay-btn" id="btn-replay-agent-tts" title="Replay Spoken Audio">
+                  ▶ Replay
+                </button>
+              </div>
+              <div class="prompt-text" id="worker-current-prompt">
+                Connecting to DhvaniWork Voice Helpline...
+              </div>
+            </div>
+
+            <!-- Contextual Tactile Action Surface (Choice Triggers) -->
+            <div class="call-action-surface" id="worker-action-surface">
+              <!-- Dynamically populated choices (Top-K cards, Yes/No, or quick chips) -->
+            </div>
+
+            <!-- Audio & Speech Input Bar (Hands-free mic + quick speak) -->
+            <div class="call-input-bar">
+              <button type="button" class="mic-toggle-btn active-call-mic" id="worker-mic-btn" title="Speak to Agent">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+                </svg>
+              </button>
+
+              <form class="speech-input-form" id="worker-input-form" style="flex: 1;">
+                <input type="text" id="worker-text-input" class="transcript-input call-text-input" placeholder="Speak into mic or type answer..." autocomplete="off">
+                <button type="submit" class="send-turn-btn saffron-btn" id="worker-send-btn">
+                  Say
+                </button>
+              </form>
+
+              <!-- Red Hang-Up / End Call Button -->
+              <button type="button" class="hangup-btn" id="btn-end-worker-call" title="End Call">
+                <span class="hangup-icon">📵</span>
+              </button>
+            </div>
+
+            <!-- Post-Hire Quick Actions Tray (Shows when contract exists) -->
+            <div class="post-action-tray hidden" id="worker-post-actions">
+              <div class="tray-title">Active Contract One-Tap Actions:</div>
+              <div class="tray-buttons">
+                <button class="action-btn btn-attend-action" id="btn-worker-attendance">
+                  📍 Voice Attendance Check-In
+                </button>
+                <button class="action-btn btn-pay-confirm" id="btn-worker-pay-confirm">
+                  💳 Confirm UPI Settlement Received
+                </button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Transcript Drawer Toggle (For Inspection) -->
+          <details class="transcript-drawer-toggle">
+            <summary>📜 View Call Transcript Logs</summary>
+            <div class="phone-transcript-viewport" id="worker-transcript-stream" style="height: 140px; margin-top: 8px;">
+              <div class="chat-timestamp">Voice Session Logs</div>
+            </div>
+          </details>
+
+        </div>
+      </section>
+
+      <!-- RIGHT: Owner ("Employer") Phone Simulator (Real Call Mode) -->
+      <section class="phone-wrapper owner-theme">
+        <div class="phone-mockup" id="owner-phone-mockup">
+          <!-- Phone Speaker Notch -->
+          <div class="phone-notch">
+            <div class="camera-lens"></div>
+            <div class="speaker-grill"></div>
+          </div>
+
+          <!-- Top Status Bar inside phone -->
+          <div class="phone-status-bar">
+            <span class="status-time" id="owner-clock">10:45 AM</span>
+            <span class="role-badge owner-badge" id="owner-call-status-pill">
+              <span class="dot-beacon emerald" id="owner-call-dot"></span>
+              <span id="owner-call-status-text">CALL IDLE</span>
+            </span>
+            <div class="phone-signals">
+              <span class="sig-5g" id="owner-signal-tag">5G VoNR</span>
+              <span class="sig-bars">●●●●</span>
+            </div>
+          </div>
+
+          <!-- VIEW A: DIALER SCREEN (When Call is Inactive) -->
+          <div class="phone-dialer-screen" id="owner-dialer-view">
+            <div class="agent-contact-card">
+              <div class="agent-avatar-ring emerald-ring">
+                <span class="agent-avatar-icon">🏗️</span>
+              </div>
+              <div class="agent-contact-title">DhvaniWork Employer Helpline</div>
+              <div class="agent-contact-num">1800-ROZGAR (Toll Free)</div>
+              <div class="agent-contact-sub">Voice AI Job Posting & Verified Seat Lock</div>
+            </div>
+
+            <!-- Caller Profile Info -->
+            <div class="caller-profile-card">
+              <div class="profile-label">EMPLOYER (RECRUITER / नियोक्ता):</div>
+              <div class="profile-row">
+                <span class="profile-name">Kochi Buildcon Ltd.</span>
+                <span class="profile-phone">+91 <input type="text" id="owner-phone" class="phone-input" value="9123456780" maxlength="15"></span>
+              </div>
+            </div>
+
+            <!-- Language Selection before calling -->
+            <div class="dialer-lang-box">
+              <div class="dialer-box-title">Select Call Language / भाषा चुनें:</div>
+              <div class="dialer-lang-grid">
+                <button class="dial-lang-btn owner-lang-btn active" data-lang="en">English <small>EN</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="hi">हिंदी <small>Hindi</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="te">తెలుగు <small>Telugu</small></button>
+                <button class="dial-lang-btn owner-lang-btn" data-lang="ml">മലയാളം <small>Malayalam</small></button>
+              </div>
+            </div>
+
+            <!-- Big Glowing Call Button -->
+            <div class="dial-action-zone">
+              <button class="big-call-btn pulse-glow" id="btn-start-owner-call">
+                <span class="call-icon">📞</span>
+                <span class="call-label">Call Agent / जॉब पोस्ट करें</span>
+              </button>
+              <div class="call-hint">Instant Voice Job Posting • Zero Commission • AI Local Match</div>
+            </div>
+          </div>
+
+          <!-- VIEW B: ACTIVE CALL SCREEN (Minimal, Voice-First, No Clutter) -->
+          <div class="phone-active-call-screen hidden" id="owner-active-call-view">
+
+            <!-- Active Call Header with Timer -->
+            <div class="active-call-header">
+              <div class="active-call-left">
+                <div class="active-caller-name">DhvaniWork Voice Agent</div>
+                <div class="active-call-timer" id="owner-call-timer">00:00</div>
+              </div>
+              <div class="active-call-right">
+                <span class="hd-badge emerald-hd">HD AUDIO</span>
+                <span class="active-lang-badge emerald-badge" id="owner-active-lang-badge">EN</span>
+              </div>
+            </div>
+
+            <!-- State Machine Rail (Compact) -->
+            <div class="compact-stepper-box">
+              <div class="compact-stepper-top">
+                <span class="stepper-state-title">State: <strong id="owner-state-pill" style="color: var(--accent-emerald);">GREETING</strong></span>
+                <span class="session-badge emerald-sess" id="owner-session-id">sess:active</span>
+              </div>
+              <div class="stepper-rail" id="owner-stepper-rail"></div>
+            </div>
+
+            <!-- Central Voice Equalizer & Waveform -->
+            <div class="call-waveform-box">
+              <canvas id="owner-waveform" width="340" height="54"></canvas>
+              <div class="call-wave-status" id="owner-wave-state">Agent Speaking...</div>
+            </div>
+
+            <!-- Live Spoken Prompt Display (What Employer Hears Now) -->
+            <div class="spoken-prompt-card">
+              <div class="prompt-header">
+                <span class="prompt-icon">🔊</span>
+                <span class="prompt-label">Agent Voice Output (Spoken via Edge-TTS):</span>
+                <button class="replay-btn" id="btn-replay-owner-tts" title="Replay Spoken Audio">
+                  ▶ Replay
+                </button>
+              </div>
+              <div class="prompt-text" id="owner-current-prompt">
+                Connecting to DhvaniWork Employer Helpline...
+              </div>
+            </div>
+
+            <!-- Contextual Tactile Action Surface (Choice Triggers) -->
+            <div class="call-action-surface" id="owner-action-surface">
+              <!-- Dynamically populated choices (Quick chips, Yes/No, or Work Types) -->
+            </div>
+
+            <!-- Audio & Speech Input Bar (Hands-free mic + quick speak) -->
+            <div class="call-input-bar">
+              <button type="button" class="mic-toggle-btn active-call-mic" id="owner-mic-btn" title="Speak to Agent">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+                </svg>
+              </button>
+
+              <form class="speech-input-form" id="owner-input-form" style="flex: 1;">
+                <input type="text" id="owner-text-input" class="transcript-input call-text-input" placeholder="Speak into mic or type answer..." autocomplete="off">
+                <button type="submit" class="send-turn-btn emerald-btn" id="owner-send-btn">
+                  Say
+                </button>
+              </form>
+
+              <!-- Red Hang-Up / End Call Button -->
+              <button type="button" class="hangup-btn" id="btn-end-owner-call" title="End Call">
+                <span class="hangup-icon">📵</span>
+              </button>
+            </div>
+
+          </div>
+
+          <!-- Incoming Applications & Seat Lock Manager -->
+          <div class="applicants-container" id="owner-applicants-container">
+            <div class="applicants-header">
+              <span class="badge-applicants">INCOMING APPLICANTS</span>
+              <span class="seats-counter-badge" id="owner-seats-badge">Seats: 0/0 Filled</span>
+            </div>
+            <div class="applicants-list" id="owner-applicants-list">
+              <div class="applicant-placeholder">Applications received from Shramiks appear here with 1-tap Hire & Seat-Lock.</div>
+            </div>
+          </div>
+
+          <!-- Owner Post-Hire Action Tray -->
+          <div class="post-action-tray hidden" id="owner-post-actions">
+            <div class="tray-title">Settlement & Verification</div>
+            <div class="tray-buttons">
+              <button class="action-btn btn-pay-confirm" id="btn-owner-pay-confirm">
+                💰 Confirm UPI Settlement (₹)
+              </button>
+              <button class="action-btn btn-dispute" id="btn-owner-dispute">
+                ⚠️ Raise Wage/Hours Dispute
+              </button>
+            </div>
+          </div>
+
+          <!-- Transcript Drawer Toggle (For Inspection) -->
+          <details class="transcript-drawer-toggle">
+            <summary>📜 View Employer Call Transcript Logs</summary>
+            <div class="phone-transcript-viewport" id="owner-transcript-stream" style="height: 140px; margin-top: 8px;">
+              <div class="chat-timestamp">Employer Voice Session Logs</div>
+            </div>
+          </details>
+
+        </div>
+      </section>
+
+    </main>
+
+    <!-- 3. Bottom Live Judge Telemetry Drawer -->
+    <footer class="telemetry-drawer">
+      <div class="drawer-header">
+        <div class="drawer-title-row">
+          <span class="telemetry-icon">📡</span>
+          <span class="drawer-title">Live Judge Telemetry & Settlement Ledger</span>
+          <span class="live-sync-indicator" id="sync-indicator">
+            <span class="live-pulse"></span> Auto-Syncing (2s)
+          </span>
+        </div>
+
+        <!-- Telemetry Navigation Tabs -->
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tab="sms-logs">
+            📱 SMS & Call Dispatches <span class="tab-count" id="count-sms">0</span>
+          </button>
+          <button class="drawer-tab" data-tab="active-jobs">
+            💼 Jobs & Seat Inventory <span class="tab-count" id="count-jobs">0</span>
+          </button>
+          <button class="drawer-tab" data-tab="work-history">
+            📜 Worker Ledger <span class="tab-count" id="count-history">0</span>
+          </button>
+          <button class="drawer-tab" data-tab="disputes">
+            ⚠️ Flagged Disputes <span class="tab-count" id="count-disputes">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab Content Views -->
+      <div class="drawer-body">
+        <!-- TAB 1: SMS & Outbound Call Stream -->
+        <div class="tab-view active" id="tab-sms-logs">
+          <div class="table-scroller">
+            <table class="telemetry-table">
+              <thead>
+                <tr>
+                  <th style="width: 140px;">Timestamp</th>
+                  <th style="width: 130px;">Recipient</th>
+                  <th style="width: 100px;">Target Role</th>
+                  <th>Simulated SMS / Outbound Voice Notification</th>
+                </tr>
+              </thead>
+              <tbody id="sms-table-body">
+                <tr><td colspan="4" class="empty-cell">Waiting for state turns to trigger SMS...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: Active Jobs & Seats -->
+        <div class="tab-view" id="tab-active-jobs">
+          <div class="table-scroller">
+            <table class="telemetry-table">
+              <thead>
+                <tr>
+                  <th>Job Type</th>
+                  <th>Location (Area / State)</th>
+                  <th>Date & Time</th>
+                  <th>Daily Wage</th>
+                  <th style="width: 220px;">Seats Availability</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="jobs-table-body">
+                <tr><td colspan="6" class="empty-cell">No jobs in database. Owner can post a job via voice call.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 3: Work History Ledger -->
+        <div class="tab-view" id="tab-work-history">
+          <div class="table-scroller">
+            <table class="telemetry-table">
+              <thead>
+                <tr>
+                  <th>Worker Name</th>
+                  <th>Phone Number</th>
+                  <th>Total Jobs Completed</th>
+                  <th>Total Verified Earnings</th>
+                  <th>Last Settlement Date</th>
+                  <th>Trust Rating</th>
+                </tr>
+              </thead>
+              <tbody id="history-table-body">
+                <tr><td colspan="6" class="empty-cell">Complete a job and dual-confirm UPI payment to populate ledger.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 4: Flagged Disputes -->
+        <div class="tab-view" id="tab-disputes">
+          <div class="table-scroller">
+            <table class="telemetry-table">
+              <thead>
+                <tr>
+                  <th>Dispute ID</th>
+                  <th>Amount</th>
+                  <th>Reported Reason</th>
+                  <th>Status</th>
+                  <th>Logged At</th>
+                </tr>
+              </thead>
+              <tbody id="disputes-table-body">
+                <tr><td colspan="5" class="empty-cell">Zero active disputes. Operational health 100%.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Realtime Toast Stream Notification Container -->
+  <div class="toast-stream" id="toast-stream"></div>
+
+  <!-- App Logic -->
+  <script src="app.js"></script>
+</body>
+</html>
